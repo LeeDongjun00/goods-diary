@@ -1544,3 +1544,21 @@ body:has(dialog[open]) {
     scroll-behavior: auto !important;
   }
 }
+
+.connection {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+  max-width: 580px;
+}
+.connection p {
+  line-height: 1.6;
+  font-size: 14px;
+  color: var(--muted);
+  word-break: keep-all;
+}
+@media (max-width: 520px) {
+  .utilities .account { max-width: 88px; overflow: hidden; white-space: nowrap; }
+  .utilities .account svg, .utilities i { display: none; }
+  .utilities { gap: 0; }
+}

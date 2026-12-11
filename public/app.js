@@ -7,6 +7,11 @@ import {
 } from "./catalog.js";
 import { icon as I } from "./icons.js";
 
+const android = navigator.userAgent.includes("MyGoodsAndroid/1");
+const onDevice = android && location.origin === "https://appassets.androidplatform.net";
+const localHome = "https://appassets.androidplatform.net/";
+const onlineHome = "http://127.0.0.1:3218/";
+
 const $ = (s) => document.querySelector(s);
 const esc = (v) =>
   String(v ?? "").replace(
@@ -73,6 +78,10 @@ const counts = () =>
   s.requests.filter((r) => r.owner === s.user?.id && r.status === "pending")
     .length;
 async function api(path, method = "GET", data) {
+  if (onDevice) {
+    const { deviceApi } = await import("./device.js");
+    return deviceApi(path, method, data);
+  }
   const r = await fetch("/api/" + path, {
     method,
     headers: data ? { "Content-Type": "application/json" } : {},
@@ -168,10 +177,10 @@ function chrome() {
       .join("");
   const brand = `<a href="#home" class="brand"><img src="/assets/mark.svg" alt=""><span>오브제룸</span></a>`;
   $("#rail").innerHTML =
-    `${brand}<nav aria-label="주 메뉴"><small>워크스페이스</small>${links(navs.slice(0, 3))}<small>커뮤니티</small>${links(navs.slice(3))}</nav><button class="profile" data-act="profile"><span class="avatar">${I("user", 19)}</span><span><b>${esc(s.user?.name || "게스트 컬렉터")}</b><small>${s.user ? "내 계정 관리" : "로그인 · 회원가입"}</small></span>${I("right", 16)}</button>`;
+    `${brand}<nav aria-label="주 메뉴"><small>워크스페이스</small>${links(navs.slice(0, 3))}<small>커뮤니티</small>${links(navs.slice(3))}</nav><button class="profile" data-act="profile"><span class="avatar">${I("user", 19)}</span><span><b>${esc(s.user?.name || "게스트 컬렉터")}</b><small>${onDevice ? "이 기기에 저장 중" : s.user ? "내 계정 관리" : "로그인 · 회원가입"}</small></span>${I("right", 16)}</button>`;
   $("#mobile-nav").innerHTML = links(navs);
   $("#top").innerHTML =
-    `<div class="crumb">${I("room", 15)}<span>/</span>${label()}</div><div class="mobile-brand">${brand}</div><div class="utilities">${ib("신청 알림", "requests", "bell", counts() ? "data-dot" : "")}<i></i>${btn(s.user ? esc(s.user.name) : "로그인", "profile", "account", "user")}</div>`;
+    `<div class="crumb">${I("room", 15)}<span>/</span>${label()}</div><div class="mobile-brand">${brand}</div><div class="utilities">${android ? (onDevice ? btn("온라인 연결", "connect", "account", "globe") : `<a class="account" href="${localHome}">기기 보관함</a>`) : ""}${ib("신청 알림", "requests", "bell", counts() ? "data-dot" : "")}<i></i>${btn(s.user ? esc(s.user.name) : "로그인", "profile", "account", "user")}</div>`;
 }
 function head(title, desc, action = "") {
   return `<div class="page-head"><div><h1>${esc(title)}</h1><p>${esc(desc)}</p></div>${action}</div>`;
@@ -352,7 +361,14 @@ function ledger() {
  <div class="section-head"><h2>구매 내역 <b>${gs.length}</b></h2></div><div class="panel transactions">${gs.map((g) => `<button data-act="detail" data-id="${g.id}"><img src="${g.photo}" alt=""><span><b>${esc(g.name)}</b><small>${dotted(g.date)} · ${esc(g.category)}</small></span><strong>${money(g.price)}원</strong></button>`).join("") || "<p>표시할 내역이 없습니다.</p>"}</div>`
   );
 }
+function connectPanel(page) {
+  return `<div class="panel connection"><h3>온라인 컬렉션 열기</h3>
+    <p>USB로 연결한 PC의 오브제룸 서버에서 로그인하면 공개 전시룸과 구매·교환 신청을 이용할 수 있어요.</p>
+    <p>기기 보관함의 사진과 기록은 이 태블릿에만 저장됩니다. 온라인 계정의 컬렉션은 별도로 관리해요.</p>
+    <a class="btn green" href="${onlineHome}#${page}">서버 연결하기 ${I("arrow",16)}</a></div>`;
+}
 function explore() {
+  if (onDevice) return head("공개 전시룸","다른 컬렉터의 전시를 둘러보세요.") + connectPanel("explore");
   const cover = (u) => u.id === "studio" ? '<div class="room-cover studio"></div>' :
     `<div class="stage room-preview ${u.theme}" aria-hidden="true">${u.pieces.map(({id,placement:p}) =>
       `<span class="art" style="left:${p.x}%;top:${p.y}%;width:${p.size}%"><img loading="lazy" src="/api/photos/${id}" alt=""></span>`
@@ -366,6 +382,7 @@ function explore() {
   );
 }
 function requests() {
+  if (onDevice) return head("신청함","구매와 교환 신청을 관리해요.") + connectPanel("requests");
   if (!s.user)
     return (
       head("신청함", "구매와 교환 신청을 관리해요.") +
@@ -441,6 +458,15 @@ function profile() {
     return;
   }
   const u = s.user;
+  if (onDevice) {
+    modal("기기 보관함 설정", `<form id="profile-form">
+      <label>닉네임<input name="name" value="${esc(u.name)}" maxlength="24" required></label>
+      <label>전시룸 이름<input name="roomName" value="${esc(u.roomName)}" maxlength="44" required></label>
+      <label>전시룸 배경${pick("전시룸 배경", Object.entries(backdrops), u.theme, 'name="theme"')}</label>
+      <p class="form-intro">기기에 저장한 컬렉션은 비공개예요. 앱을 삭제하면 기기 보관함의 기록도 삭제됩니다.</p>
+      <p class="form-error" role="alert"></p><button class="btn primary">변경 저장</button></form>`);
+    return;
+  }
   modal(
     "계정 및 전시룸 설정",
     `<form id="profile-form"><label>닉네임<input name="name" value="${esc(u.name)}" maxlength="24" required></label><label>전시룸 이름<input name="roomName" value="${esc(u.roomName)}" maxlength="44" required></label><label>전시룸 배경${pick("전시룸 배경", Object.entries(backdrops), u.theme, 'name="theme"')}</label><label class="toggle-row"><span><b>전시룸 공개</b><small>방 배치와 소장 목록을 다른 컬렉터에게 공개해요. 구매가와 메모는 나만 볼 수 있어요.</small></span><input type="checkbox" name="public" ${u.public ? "checked" : ""}></label><p class="form-error" role="alert"></p><div class="actions">${btn("로그아웃", "logout", "text-btn")}<button class="btn primary">변경 저장</button></div></form>`,
@@ -462,7 +488,7 @@ function goodsForm(g) {
    categories.map((c) => [c, c]),
    g?.category || categories[0],
    'name="category"',
- )}</label><label>시리즈 · 작품명<input name="series" value="${esc(g?.series)}" maxlength="80" placeholder="선택 입력"></label></div><div class="form-cols"><label>구매일<input type="date" name="date" value="${g?.date || today()}" required></label><label>구매 가격 (원)<input type="number" inputmode="numeric" name="price" min="0" max="9999999999" step="1" value="${g?.price ?? ""}" required placeholder="0"></label></div><label>거래 상태${pick("거래 상태", Object.entries(accessLabels), g?.mode || "keep", 'name="mode"')}</label><label>나만의 메모<textarea name="note" rows="2" maxlength="2000" placeholder="구매처나 기억하고 싶은 이야기를 적어 주세요.">${esc(g?.note)}</textarea></label><p class="form-error" role="alert"></p><button class="btn primary wide">${g ? "수정 저장" : "굿즈 등록하기"}</button></form>`,
+ )}</label><label>시리즈 · 작품명<input name="series" value="${esc(g?.series)}" maxlength="80" placeholder="선택 입력"></label></div><div class="form-cols"><label>구매일<input type="date" name="date" value="${g?.date || today()}" required></label><label>구매 가격 (원)<input type="number" inputmode="numeric" name="price" min="0" max="9999999999" step="1" value="${g?.price ?? ""}" required placeholder="0"></label></div>${onDevice ? '<input type="hidden" name="mode" value="keep">' : `<label>거래 상태${pick("거래 상태", Object.entries(accessLabels), g?.mode || "keep", 'name="mode"')}</label>`}<label>나만의 메모<textarea name="note" rows="2" maxlength="2000" placeholder="구매처나 기억하고 싶은 이야기를 적어 주세요.">${esc(g?.note)}</textarea></label><p class="form-error" role="alert"></p><button class="btn primary wide">${g ? "수정 저장" : "굿즈 등록하기"}</button></form>`,
   );
 }
 async function readPhoto(file) {
@@ -565,6 +591,9 @@ async function action(a, el) {
   switch (a) {
     case "close":
       close();
+      return;
+    case "connect":
+      modal("온라인 연결", connectPanel("home"));
       return;
     case "profile":
       profile();
@@ -778,7 +807,7 @@ document.addEventListener("submit", async (e) => {
     } else if (f.id === "profile-form") {
       s.user = await api("profile", "PATCH", {
         ...b,
-        public: f.elements.public.checked,
+        public: f.elements.public?.checked ?? false,
       });
       close();
       await route();

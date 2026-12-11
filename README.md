@@ -42,3 +42,25 @@ Node HTTP 서버가 정적 UI와 API를 함께 제공합니다. 계정, 사진, 
 ## 디자인 자산
 
 [public/assets](public/assets)에 자체 생성한 선반 사진과 예시 굿즈 사진 6종을 포함합니다. 내장 이미지 생성 도구로 따뜻한 오크 진열장에 우주곰·토끼를 배치한 대표 사진과, 독립된 여섯 가지 제품의 스튜디오 촬영 시트를 생성해 JPEG로 최적화했습니다. 한글 글꼴은 Pretendard Variable 1.3.9이며 [라이선스 원문](public/assets/Pretendard-LICENSE.txt)을 동봉합니다.
+
+## Android 앱
+
+앱 이름은 오브제룸이며 패키지는 `com.leedongjun.mygoods`입니다. Android 8 이상과 최신 Android System WebView에서 실행합니다. 앱에 포함한 화면을 WebView로 열고, 사진 선택과 촬영은 Android 시스템 앱으로 연결합니다.
+
+첫 실행 시 기기 보관함을 엽니다. 사진, 구매 내역과 전시 배치는 앱 전용 IndexedDB에 저장되며 기기에서 바로 열 수 있습니다. 앱 데이터 초기화·삭제 시 기기 기록도 삭제됩니다. 온라인 연결을 선택하면 별도의 서버 계정으로 로그인합니다. 로컬 보관함을 서버로 자동 전송하지 않습니다.
+
+JDK 17 이상, Android SDK 36 및 Build Tools 36.0.0을 준비하고 프로젝트 루트에서 실행합니다.
+
+```powershell
+cd android
+.\gradlew.bat :app:assembleDebug
+adb -s <기기번호> install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+개발 중 온라인 기능은 PC의 프로젝트 루트에서 다음과 같이 서버를 실행하고 USB 포트 전달을 설정한 뒤 앱의 **온라인 연결**에서 엽니다. USB를 다시 연결하면 포트 전달을 다시 설정해야 할 수 있습니다.
+
+```powershell
+adb -s <기기번호> reverse tcp:3218 tcp:3218
+$env:PORT='3218'
+npm start
+```
