@@ -1,0 +1,446 @@
+import http from "node:http";
+import { DatabaseSync } from "node:sqlite";
+import {
+  randomBytes,
+  randomUUID,
+  scrypt,
+  timingSafeEqual,
+  createHash,
+} from "node:crypto";
+import { promisify } from "node:util";
+import { mkdirSync, createReadStream, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { categories, accessLabels, backdrops } from "./public/catalog.js";
+
+const hashPassword = promisify(scrypt);
+const root = fileURLToPath(new URL("./public/", import.meta.url));
+const folder =
+  process.env.DATA_DIR || fileURLToPath(new URL("./data/", import.meta.url));
+mkdirSync(folder, { recursive: true });
+const db = new DatabaseSync(path.join(folder, "goods.sqlite"));
+db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,name TEXT,roomName TEXT,theme TEXT DEFAULT 'oak',public INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,owner TEXT REFERENCES users,expires INTEGER);
+CREATE TABLE IF NOT EXISTS goods(id TEXT PRIMARY KEY,owner TEXT REFERENCES users,name TEXT,category TEXT,series TEXT,price INTEGER,date TEXT,mode TEXT,note TEXT,favorite INTEGER,photo BLOB,placement TEXT);
+CREATE INDEX IF NOT EXISTS goods_owner ON goods(owner);
+CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,item TEXT REFERENCES goods ON DELETE CASCADE,sender TEXT REFERENCES users,kind TEXT,message TEXT,status TEXT DEFAULT 'pending',created TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS open_request ON requests(item,sender,kind) WHERE status='pending';`);
+const one = (sql, ...args) => db.prepare(sql).get(...args);
+const all = (sql, ...args) => db.prepare(sql).all(...args);
+const run = (sql, ...args) => db.prepare(sql).run(...args);
+function fail(status, message) {
+  throw Object.assign(new Error(message), { status });
+}
+function str(s, max, required = false) {
+  if (typeof s !== "string" || s.trim().length > max || (required && !s.trim()))
+    fail(400, "입력 항목의 길이를 확인해 주세요.");
+  return s.trim();
+}
+function choice(v, opts) {
+  if (!opts.includes(v)) fail(400, "선택 항목을 확인해 주세요.");
+  return v;
+}
+const safeUser = (u) => ({
+  id: u.id,
+  name: u.name,
+  roomName: u.roomName,
+  theme: u.theme,
+  public: !!u.public,
+});
+function items(owner, personal) {
+  return all(
+    "SELECT id,name,category,series,price,date,mode,note,favorite,placement FROM goods WHERE owner=? ORDER BY date DESC,rowid DESC",
+    owner,
+  ).map((g) => {
+    const { id, name, category, series, mode } = g;
+    return {
+      ...(personal ? g : { id, name, category, series, mode }),
+      photo: "/api/photos/" + id,
+      favorite: personal && !!g.favorite,
+      placement: JSON.parse(g.placement),
+    };
+  });
+}
+const digest = (t) => createHash("sha256").update(t).digest("hex");
+const token = (req) =>
+  /(?:^|;\s*)goods_session=([0-9a-f]{64})(?:;|$)/.exec(
+    req.headers.cookie || "",
+  )?.[1] || "";
+const current = (req) =>
+  one(
+    "SELECT u.* FROM users u JOIN sessions s ON s.owner=u.id WHERE token=? AND expires>?",
+    digest(token(req)),
+    Date.now(),
+  );
+const cookie = (v, age) =>
+  "goods_session=" +
+  v +
+  "; HttpOnly; SameSite=Lax; Path=/; Max-Age=" +
+  age +
+  (process.env.COOKIE_SECURE === "1" ? "; Secure" : "");
+function session(req, res, user) {
+  const raw = randomBytes(32).toString("hex");
+  run(
+    "DELETE FROM sessions WHERE expires<=? OR token=?",
+    Date.now(),
+    digest(token(req)),
+  );
+  run(
+    "INSERT INTO sessions VALUES(?,?,?)",
+    digest(raw),
+    user.id,
+    Date.now() + 30 * 86400000,
+  );
+  res.setHeader("Set-Cookie", cookie(raw, 30 * 86400));
+  return safeUser(user);
+}
+async function body(req) {
+  if (!req.headers["content-type"]?.startsWith("application/json"))
+    fail(415, "JSON 형식이 필요합니다.");
+  const chunks = [];
+  let length = 0;
+  for await (const c of req) {
+    length += c.length;
+    if (length > 1600000) fail(413, "사진 용량이 너무 큽니다.");
+    chunks.push(c);
+  }
+  try {
+    const b = JSON.parse(Buffer.concat(chunks));
+    if (b && typeof b === "object" && !Array.isArray(b)) return b;
+  } catch {}
+  fail(400, "입력 내용을 읽을 수 없습니다.");
+}
+const attempts = new Map();
+function limit(ip) {
+  const now = Date.now();
+  for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k);
+  const v = attempts.get(ip) || { n: 0, until: now + 600000 };
+  attempts.set(ip, v);
+  if (++v.n > 40) fail(429, "잠시 후 다시 시도해 주세요.");
+}
+function photo(data) {
+  if (typeof data !== "string" || !data.startsWith("data:image/jpeg;base64,"))
+    fail(400, "사진을 선택해 주세요.");
+  const buf = Buffer.from(data.slice(23), "base64");
+  if (
+    buf.length > 1100000 ||
+    buf[0] !== 255 ||
+    buf[1] !== 216 ||
+    buf[2] !== 255
+  )
+    fail(400, "지원하는 사진을 선택해 주세요.");
+  return buf;
+}
+function placement(p) {
+  if (p === null) return null;
+  if (
+    !p ||
+    ![p.x, p.y, p.size].every(Number.isFinite) ||
+    p.size < 10 ||
+    p.size > 35 ||
+    p.x < p.size / 2 ||
+    p.x > 100 - p.size / 2 ||
+    p.y < 0 ||
+    p.y > 100
+  )
+    fail(400, "배치 범위를 확인해 주세요.");
+  return JSON.stringify({ x: p.x, y: p.y, size: p.size });
+}
+function transaction(fn) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    fn();
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}
+async function api(req, res, url) {
+  const p = url.pathname,
+    m = req.method,
+    u = current(req);
+  if (!["GET", "HEAD"].includes(m) && req.headers.origin) {
+    let origin;
+    try {
+      origin = new URL(req.headers.origin);
+    } catch {
+      fail(403, "요청 주소를 확인해 주세요.");
+    }
+    if (origin.host !== req.headers.host)
+      fail(403, "요청 주소를 확인해 주세요.");
+  }
+  if (p === "/api/me" && m === "GET") return { user: u ? safeUser(u) : null };
+  if (["/api/register", "/api/login"].includes(p) && m === "POST") {
+    limit(req.socket.remoteAddress);
+    const b = await body(req),
+      email = str(b.email, 254, true).toLowerCase();
+    if (
+      !/^\S+@\S+\.\S+$/.test(email) ||
+      typeof b.password !== "string" ||
+      b.password.length > 128
+    )
+      fail(400, "이메일과 비밀번호를 확인해 주세요.");
+    if (p === "/api/register") {
+      const name = str(b.name, 24, true);
+      if (b.password.length < 8)
+        fail(400, "비밀번호를 8자 이상 입력해 주세요.");
+      const salt = randomBytes(16).toString("hex"),
+        hash = await hashPassword(b.password, salt, 64),
+        id = randomUUID();
+      if (one("SELECT id FROM users WHERE email=?", email))
+        fail(409, "이미 가입한 이메일입니다.");
+      run(
+        "INSERT INTO users(id,email,password,name,roomName) VALUES(?,?,?,?,?)",
+        id,
+        email,
+        salt + ":" + hash.toString("hex"),
+        name,
+        name + "의 수집방",
+      );
+      return session(req, res, one("SELECT * FROM users WHERE id=?", id));
+    }
+    const found = one("SELECT * FROM users WHERE email=?", email);
+    const [salt, hash] = (found?.password || "0:" + "0".repeat(128)).split(":");
+    const candidate = await hashPassword(b.password, salt, 64);
+    if (!found || !timingSafeEqual(candidate, Buffer.from(hash, "hex")))
+      fail(401, "이메일 또는 비밀번호를 확인해 주세요.");
+    return session(req, res, found);
+  }
+  if (p === "/api/logout" && m === "POST") {
+    run("DELETE FROM sessions WHERE token=?", digest(token(req)));
+    res.setHeader("Set-Cookie", cookie("", 0));
+    return {};
+  }
+  if (p === "/api/rooms" && m === "GET")
+    return all(
+      `SELECT u.id,u.name,u.roomName,u.theme,u.public,COUNT(g.id) AS count,
+          json_group_array(json_object('id',g.id,'placement',json(g.placement)))
+            FILTER (WHERE g.placement IS NOT NULL) AS pieces
+        FROM users u LEFT JOIN goods g ON g.owner=u.id
+        WHERE u.public=1 GROUP BY u.id ORDER BY u.rowid DESC`,
+    ).map((r) => ({ ...safeUser(r), count: r.count, pieces: JSON.parse(r.pieces) }));
+  if (p.startsWith("/api/rooms/") && m === "GET") {
+    const r = one("SELECT * FROM users WHERE id=? AND public=1", p.slice(11));
+    if (!r) fail(404, "공개된 방을 찾을 수 없습니다.");
+    return { user: safeUser(r), items: items(r.id, false) };
+  }
+  if (p.startsWith("/api/photos/") && m === "GET") {
+    const g = one(
+      "SELECT photo FROM goods JOIN users ON goods.owner=users.id WHERE goods.id=? AND (users.public=1 OR users.id=?)",
+      p.slice(12),
+      u?.id || "",
+    );
+    if (!g) fail(404, "사진을 찾을 수 없습니다.");
+    res.writeHead(200, { "Content-Type": "image/jpeg" });
+    res.end(Buffer.from(g.photo));
+    return;
+  }
+  if (!u) fail(401, "로그인이 필요합니다.");
+  if (p === "/api/goods" && m === "GET") return items(u.id, true);
+  if (p === "/api/profile" && m === "PATCH") {
+    const b = await body(req);
+    if (typeof b.public !== "boolean") fail(400, "공개 설정을 확인해 주세요.");
+    run(
+      "UPDATE users SET name=?,roomName=?,public=?,theme=? WHERE id=?",
+      str(b.name, 24, true),
+      str(b.roomName, 44, true),
+      +b.public,
+      choice(b.theme, Object.keys(backdrops)),
+      u.id,
+    );
+    return safeUser(one("SELECT * FROM users WHERE id=?", u.id));
+  }
+  if (p === "/api/layout" && m === "PUT") {
+    const b = await body(req);
+    if (!Array.isArray(b.placements)) fail(400, "배치 목록을 확인해 주세요.");
+    transaction(() => {
+      for (const it of b.placements) {
+        if (
+          !it ||
+          !run(
+            "UPDATE goods SET placement=? WHERE owner=? AND id=?",
+            placement(it.placement),
+            u.id,
+            it.id,
+          ).changes
+        )
+          fail(409, "컬렉션이 변경되었습니다. 새로고침해 주세요.");
+      }
+    });
+    return {};
+  }
+  const id = p.match(/^\/api\/goods\/([\w-]+)$/)?.[1];
+  if (
+    (p === "/api/goods" && m === "POST") ||
+    (id && ["PUT", "DELETE", "PATCH"].includes(m))
+  ) {
+    if (id && !one("SELECT id FROM goods WHERE id=? AND owner=?", id, u.id))
+      fail(404, "굿즈를 찾을 수 없습니다.");
+    if (m === "DELETE") {
+      run("DELETE FROM goods WHERE id=?", id);
+      return {};
+    }
+    const b = await body(req);
+    if (m === "PATCH") {
+      if (typeof b.favorite !== "boolean")
+        fail(400, "즐겨찾기 값을 확인해 주세요.");
+      run("UPDATE goods SET favorite=? WHERE id=?", +b.favorite, id);
+      return {};
+    }
+    const date = str(b.date, 10, true);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      Number.isNaN(Date.parse(date)) ||
+      new Date(date).toISOString().slice(0, 10) !== date ||
+      !Number.isSafeInteger(b.price) ||
+      b.price < 0 ||
+      b.price > 9999999999
+    )
+      fail(400, "구매일과 가격을 확인해 주세요.");
+    const vals = [
+      str(b.name, 80, true),
+      choice(b.category, categories),
+      str(b.series, 80),
+      b.price,
+      date,
+      choice(b.mode, Object.keys(accessLabels)),
+      str(b.note, 2000),
+    ];
+    const key = id || randomUUID();
+    if (id)
+      run(
+        "UPDATE goods SET name=?,category=?,series=?,price=?,date=?,mode=?,note=?,photo=COALESCE(?,photo) WHERE id=?",
+        ...vals,
+        b.photo ? photo(b.photo) : null,
+        id,
+      );
+    else
+      run(
+        "INSERT INTO goods(name,category,series,price,date,mode,note,photo,id,owner,favorite) VALUES(?,?,?,?,?,?,?,?,?,?,0)",
+        ...vals,
+        photo(b.photo),
+        key,
+        u.id,
+      );
+    return { id: key };
+  }
+  if (p === "/api/requests" && m === "GET")
+    return all(
+      `SELECT r.*,g.name AS goodsName,g.owner,u.name AS senderName,o.name AS ownerName FROM requests r JOIN goods g ON r.item=g.id JOIN users u ON r.sender=u.id JOIN users o ON g.owner=o.id WHERE g.owner=? OR r.sender=? ORDER BY r.rowid DESC`,
+      u.id,
+      u.id,
+    );
+  if (p === "/api/requests" && m === "POST") {
+    const b = await body(req),
+      kind = choice(b.kind, ["sell", "trade"]);
+    const g = one(
+      "SELECT g.* FROM goods g JOIN users u ON g.owner=u.id WHERE g.id=? AND u.public=1",
+      str(b.item, 80, true),
+    );
+    if (!g || g.owner === u.id || ![kind, "both"].includes(g.mode))
+      fail(409, "현재 신청할 수 없는 굿즈입니다.");
+    if (
+      one(
+        "SELECT id FROM requests WHERE item=? AND sender=? AND kind=? AND status='pending'",
+        g.id,
+        u.id,
+        kind,
+      )
+    )
+      fail(409, "이미 보낸 신청이 있습니다.");
+    run(
+      "INSERT INTO requests(id,item,sender,kind,message,created) VALUES(?,?,?,?,?,?)",
+      randomUUID(),
+      g.id,
+      u.id,
+      kind,
+      str(b.message, 600, true),
+      new Date().toISOString(),
+    );
+    return {};
+  }
+  if (p.startsWith("/api/requests/") && m === "PATCH") {
+    const b = await body(req),
+      state = choice(b.status, ["accepted", "declined", "cancelled"]);
+    const r = one(
+      "SELECT r.*,g.owner FROM requests r JOIN goods g ON r.item=g.id WHERE r.id=?",
+      p.slice(14),
+    );
+    if (!r || u.id !== (state === "cancelled" ? r.sender : r.owner))
+      fail(404, "신청을 찾을 수 없습니다.");
+    if (r.status !== "pending") fail(409, "이미 처리한 신청입니다.");
+    run("UPDATE requests SET status=? WHERE id=?", state, r.id);
+    return {};
+  }
+  fail(404, "요청을 찾을 수 없습니다.");
+}
+const mime = {
+  ".js": "text/javascript; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".jpg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+};
+const server = http.createServer(async (req, res) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  );
+  try {
+    const url = new URL(req.url, "http://localhost");
+    if (url.pathname.startsWith("/api/")) {
+      res.setHeader("Cache-Control", "private, no-store");
+      const data = await api(req, res, url);
+      if (!res.writableEnded) {
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.end(JSON.stringify(data));
+      }
+      return;
+    }
+    if (req.method !== "GET" && req.method !== "HEAD")
+      fail(405, "지원하지 않는 요청입니다.");
+    const file = path.resolve(
+      root,
+      "." +
+        decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname),
+    );
+    if (!file.startsWith(path.resolve(root) + path.sep))
+      fail(404, "파일을 찾을 수 없습니다.");
+    let st;
+    try {
+      st = statSync(file);
+    } catch {
+      fail(404, "파일을 찾을 수 없습니다.");
+    }
+    if (!st.isFile()) fail(404, "파일을 찾을 수 없습니다.");
+    res.writeHead(200, {
+      "Content-Type": mime[path.extname(file)] || "application/octet-stream",
+      "Content-Length": st.size,
+    });
+    if (req.method === "HEAD") res.end();
+    else
+      createReadStream(file)
+        .on("error", () => res.destroy())
+        .pipe(res);
+  } catch (e) {
+    if (!e.status) console.error(e);
+    res.writeHead(e.status || 500, {
+      "Content-Type": "application/json; charset=utf-8",
+    });
+    res.end(
+      JSON.stringify({
+        error: e.status ? e.message : "저장 중 문제가 발생했습니다.",
+      }),
+    );
+  }
+});
+server.listen(
+  Number(process.env.PORT || 3000),
+  process.env.HOST || "127.0.0.1",
+  () => console.log("My Goods listening on " + server.address().port),
+);

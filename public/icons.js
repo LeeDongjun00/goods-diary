@@ -1,0 +1,43 @@
+const paths = {
+  box: '<path d="m3 7 9-5 9 5-9 5zM3 7v10l9 5 9-5V7M12 12v10M7.5 4.5l9 5"/>',
+  stack: '<path d="m3 7 9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"/>',
+  room: '<path d="m2 11 10-8 10 8M5 9v12h14V9M10 21v-7h4v7"/>',
+  wallet:
+    '<path d="M20 8V5H6a3 3 0 0 0 0 6h15v9H6a3 3 0 0 1-3-3V8M21 14h-5v3h5"/>',
+  globe:
+    '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
+  arrows: '<path d="M3 7h17l-4-4M21 17H4l4 4M20 7l-4 4M4 17l4-4"/>',
+  bell: '<path d="M4 17h16c-2-3-2-4-2-8a6 6 0 0 0-12 0c0 4 0 5-2 8zM10 20a2 2 0 0 0 4 0"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  right: '<path d="m9 5 7 7-7 7"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
+  search: '<circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/>',
+  heart:
+    '<path d="M20.8 4.8a5.4 5.4 0 0 0-7.6 0L12 6l-1.2-1.2a5.4 5.4 0 0 0-7.6 7.6L12 21l8.8-8.6a5.4 5.4 0 0 0 0-7.6z"/>',
+  tag: '<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="7.5" cy="7.5" r="1"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  x: '<path d="m6 6 12 12M18 6 6 18"/>',
+  camera: '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/>',
+  edit: '<path d="m4 16 12-12 4 4L8 20l-5 1zM14 6l4 4"/>',
+  check: '<path d="m4 12 5 5L20 6"/>',
+  lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+  filter: '<path d="M3 5h18M6 12h12M9 19h6"/>',
+  book: '<path d="M4 3h14a2 2 0 0 1 2 2v16H6a2 2 0 0 1-2-2zM4 17h16M8 7h8"/>',
+  spark:
+    '<path d="m12 2 2.8 7.2L22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8z"/>',
+  settings:
+    '<path d="M3 7h7m4 0h7M3 17h11m4 0h3"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
+  share: '<path d="M12 15V3m-4 4 4-4 4 4M5 11v10h14V11"/>',
+  inbox: '<path d="m3 14 4-10h10l4 10v6H3zM3 14h5l2 3h4l2-3h5"/>',
+};
+export const icon = (name, size = 20) =>
+  '<svg aria-hidden="true" width="' +
+  size +
+  '" height="' +
+  size +
+  '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+  (paths[name] || "") +
+  "</svg>";

@@ -1,0 +1,187 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import path from "node:path";
+import { tmpdir } from "node:os";
+
+test("계정 간 공개 전시, 권한, 사진, 구매·교환 신청과 영구 저장", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "my-goods-test-"));
+  let server, base;
+  async function start() {
+    server = spawn(process.execPath, ["server.mjs"], {
+      cwd: new URL("../", import.meta.url),
+      env: { ...process.env, HOST: "127.0.0.1", DATA_DIR: dir, PORT: "0" },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const [line] = await once(server.stdout, "data");
+    base = "http://127.0.0.1:" + String(line).trim().split(" ").at(-1);
+  }
+  async function stop() {
+    const ended = once(server, "exit");
+    server.kill();
+    await ended;
+  }
+  await start();
+  t.after(async () => {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  async function call(route, cookie = "", method = "GET", body) {
+    const res = await fetch(base + "/api/" + route, {
+      method,
+      headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: body && JSON.stringify(body),
+    });
+    let data = res.headers.get("content-type")?.includes("json")
+      ? await res.json()
+      : Buffer.from(await res.arrayBuffer());
+    return {
+      status: res.status,
+      data,
+      cookie: res.headers.get("set-cookie")?.split(";")[0],
+    };
+  }
+  const register = (name) =>
+    call("register", "", "POST", {
+      name,
+      email: name + "@example.test",
+      password: "collection-pass",
+    });
+  const a = await register("owner"),
+    b = await register("visitor");
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  const photo =
+    "data:image/jpeg;base64," +
+    (
+      await readFile(new URL("../public/assets/bear.jpg", import.meta.url))
+    ).toString("base64");
+  const goods = {
+    name: "새 굿즈",
+    category: "피규어",
+    series: "숲",
+    price: 31000,
+    date: "2026-12-10",
+    mode: "both",
+    note: "개인 메모",
+    photo,
+  };
+  const add = await call("goods", a.cookie, "POST", goods);
+  assert.equal(add.status, 200);
+  const id = add.data.id;
+  const getId = "goods/" + id,
+    room = "rooms/" + a.data.id,
+    photoPath = "photos/" + id;
+  assert.equal((await call("goods", a.cookie)).data[0].price, 31000);
+  assert.equal((await call("goods", b.cookie)).data.length, 0);
+  assert.equal((await call(getId, b.cookie, "PUT", goods)).status, 404);
+  assert.equal((await call(room, b.cookie)).status, 404);
+  assert.equal((await call(photoPath, b.cookie)).status, 404);
+  assert.equal(
+    (
+      await call("layout", a.cookie, "PUT", {
+        placements: [{ id, placement: { x: 22, y: 33, size: 18 } }],
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await call("layout", a.cookie, "PUT", {
+        placements: [
+          { id, placement: null },
+          { id: "missing", placement: null },
+        ],
+      })
+    ).status,
+    409,
+  );
+  const profile = {
+    ...a.data,
+    roomName: "초록 진열장",
+    theme: "sage",
+    public: true,
+  };
+  assert.equal((await call("profile", a.cookie, "PATCH", profile)).status, 200);
+  const pub = (await call(room)).data;
+  assert.equal(pub.items[0].placement.x, 22);
+  assert.equal(pub.items[0].note, undefined);
+  assert.equal(pub.items[0].price, undefined);
+  assert.equal((await call(photoPath)).status, 200);
+  assert.equal((await call("rooms")).data[0].count, 1);
+  for (const kind of ["sell", "trade"]) {
+    const payload = { item: id, kind, message: "신청합니다." };
+    assert.equal(
+      (await call("requests", b.cookie, "POST", payload)).status,
+      200,
+    );
+    assert.equal(
+      (await call("requests", b.cookie, "POST", payload)).status,
+      409,
+    );
+    const r = (await call("requests", a.cookie)).data[0];
+    assert.equal(r.senderName, "visitor");
+    assert.equal(
+      (
+        await call("requests/" + r.id, b.cookie, "PATCH", {
+          status: "accepted",
+        })
+      ).status,
+      404,
+    );
+    const state = kind === "sell" ? "accepted" : "declined";
+    assert.equal(
+      (await call("requests/" + r.id, a.cookie, "PATCH", { status: state }))
+        .status,
+      200,
+    );
+    assert.equal((await call("requests", b.cookie)).data[0].status, state);
+  }
+  await call("requests", b.cookie, "POST", {
+    item: id,
+    kind: "trade",
+    message: "다시 신청",
+  });
+  const pending = (await call("requests", b.cookie)).data[0];
+  assert.equal(
+    (
+      await call("requests/" + pending.id, b.cookie, "PATCH", {
+        status: "cancelled",
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await call(getId, a.cookie, "PATCH", { favorite: true })).status,
+    200,
+  );
+  assert.equal(
+    (await call(getId, a.cookie, "PUT", { ...goods, price: 0, photo: null }))
+      .status,
+    200,
+  );
+  await stop();
+  await start();
+  const saved = (await call("goods", a.cookie)).data[0];
+  assert.equal(saved.favorite, true);
+  assert.equal(saved.price, 0);
+  assert.equal(saved.placement.y, 33);
+  assert.equal(
+    (await call("profile", a.cookie, "PATCH", { ...profile, public: false }))
+      .status,
+    200,
+  );
+  assert.equal((await call(room)).status, 404);
+  assert.equal((await call(photoPath, b.cookie)).status, 404);
+  assert.equal((await call("logout", a.cookie, "POST", {})).status, 200);
+  assert.equal((await call("goods", a.cookie)).status, 401);
+  const login = await call("login", "", "POST", {
+    email: "owner@example.test",
+    password: "collection-pass",
+  });
+  assert.equal(login.status, 200);
+  assert.equal((await call(getId, login.cookie, "DELETE")).status, 200);
+  assert.equal((await call("requests", b.cookie)).data.length, 0);
+});
