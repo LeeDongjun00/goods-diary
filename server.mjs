@@ -20,7 +20,7 @@ const folder =
 mkdirSync(folder, { recursive: true });
 const db = new DatabaseSync(path.join(folder, "goods.sqlite"));
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
-CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,name TEXT,roomName TEXT,theme TEXT DEFAULT 'oak',public INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,name TEXT,roomName TEXT,theme TEXT DEFAULT 'ribbon',public INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,owner TEXT REFERENCES users,expires INTEGER);
 CREATE TABLE IF NOT EXISTS goods(id TEXT PRIMARY KEY,owner TEXT REFERENCES users,name TEXT,category TEXT,series TEXT,price INTEGER,date TEXT,mode TEXT,note TEXT,favorite INTEGER,photo BLOB,placement TEXT);
 CREATE INDEX IF NOT EXISTS goods_owner ON goods(owner);
@@ -383,6 +383,7 @@ const mime = {
   ".jpg": "image/jpeg",
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
 };
 const server = http.createServer(async (req, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");

@@ -1,4 +1,8 @@
 const paths = {
+  palette:
+    '<path d="M12 3a9 9 0 1 0 0 18h1a2.4 2.4 0 0 0 2-3.8c-.8-1.2 0-2.7 1.4-2.7H18c2 0 3-1.8 3-3.5 0-4.3-4.2-8-9-8Z"/><g fill="currentColor" stroke="none"><circle cx="7" cy="12" r="1.35"/><circle cx="9" cy="8" r="1.35"/><circle cx="13.6" cy="7.5" r="1.35"/><circle cx="17" cy="10.4" r="1.35"/></g>',
+  image:
+    '<rect x="3" y="4" width="18" height="16" rx="4"/><circle cx="9" cy="9.5" r="1.5"/><path d="m4 18 5-5 3.5 3.5 4.5-5L21 16"/>',
   box: '<path d="m3 7 9-5 9 5-9 5zM3 7v10l9 5 9-5V7M12 12v10M7.5 4.5l9 5"/>',
   stack: '<path d="m3 7 9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"/>',
   room: '<path d="m2 11 10-8 10 8M5 9v12h14V9M10 21v-7h4v7"/>',

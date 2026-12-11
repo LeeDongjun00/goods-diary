@@ -1,14 +1,9 @@
-import {
-  categories,
-  accessLabels,
-  backdrops,
-  demoUser,
-  demoItems,
-} from "./catalog.js";
+import { categories, accessLabels, demoUser, demoItems } from "./catalog.js";
 import { icon as I } from "./icons.js";
 
 const android = navigator.userAgent.includes("MyGoodsAndroid/1");
-const onDevice = android && location.origin === "https://appassets.androidplatform.net";
+const onDevice =
+  android && location.origin === "https://appassets.androidplatform.net";
 const localHome = "https://appassets.androidplatform.net/";
 const onlineHome = "http://127.0.0.1:3218/";
 
@@ -38,11 +33,11 @@ const pick = (label, options, value, attrs = "") =>
 const empty = (icon, title, detail, action = "") =>
   `<div class="empty">${I(icon, 32)}<h3>${title}</h3><p>${detail}</p>${action}</div>`;
 const navs = [
-  ["home", "stack", "나의 컬렉션"],
-  ["room", "room", "나의 전시룸"],
-  ["ledger", "wallet", "굿즈 가계부"],
-  ["explore", "globe", "공개 전시룸"],
-  ["requests", "arrows", "신청함"],
+  ["home", "stack", "컬렉션"],
+  ["room", "room", "내 전시룸"],
+  ["ledger", "wallet", "가계부"],
+  ["explore", "globe", "구경하기"],
+  ["requests", "inbox", "신청함"],
 ];
 const statusNames = {
   pending: "대기 중",
@@ -60,7 +55,8 @@ const s = {
   filter: "전체",
   query: "",
   sort: "new",
-  view: "list",
+  view: localStorage.getItem("goods-view") === "grid" ? "grid" : "list",
+  series: "",
   month: "all",
   group: "category",
   inbox: "received",
@@ -92,6 +88,7 @@ async function api(path, method = "GET", data) {
   return b;
 }
 async function personal() {
+  await loadWallpapers();
   if (!s.user) {
     s.items = demoItems;
     s.requests = [];
@@ -110,6 +107,7 @@ function modal(title, html) {
   const d = $("#dialog");
   d.innerHTML = `<div class="modal-head"><h2 id="dialog-title">${esc(title)}</h2>${ib("닫기", "close", "x")}</div><div class="modal-body">${html}</div>`;
   if (!d.open) d.showModal();
+  d.scrollTop = 0;
 }
 function authNeeded(fn) {
   if (s.user) return fn();
@@ -166,21 +164,44 @@ async function route() {
   }
 }
 const label = () => navs.find((n) => n[0] === s.page)?.[2] || "공개 전시룸";
+
+const palettes = [
+  ["berry", "딸기 밀크", "#d53568"],
+  ["lilac", "라일락", "#8153cd"],
+  ["sky", "소다 블루", "#2869c7"],
+  ["mint", "민트 크림", "#148572"],
+  ["peach", "살구 젤리", "#ce5938"],
+];
+function setPalette(key) {
+  const palette = palettes.find(([id]) => id === key) || palettes[0];
+  document.documentElement.dataset.palette = palette[0];
+  document.documentElement.style.setProperty("--accent", palette[2]);
+}
+setPalette(localStorage.getItem("goods-palette"));
+function paletteDialog() {
+  modal(
+    "나의 최애 컬러",
+    `<p class="form-intro">버튼과 하트에 사용할 색을 골라 보세요.</p>
+    <div class="swatches">${palettes.map(([key, name, color]) => `<button type="button" data-act="color" data-val="${key}" aria-pressed="${document.documentElement.dataset.palette === key}"><span style="background:${color}">${I("heart", 23)}</span>${name}${key === document.documentElement.dataset.palette ? I("check", 19) : ""}</button>`).join("")}</div>`,
+  );
+}
 function chrome() {
   const active = s.page === "visit" ? "explore" : s.page;
-  const links = (arr) =>
-    arr
-      .map(
-        ([p, i, n]) =>
-          `<a href="#${p}" ${active === p ? 'aria-current="page"' : ""} class="nav-link ${active === p ? "active" : ""}">${I(i)}<span>${n}</span>${p === "requests" && counts() ? `<b>${counts()}</b>` : ""}</a>`,
-      )
-      .join("");
-  const brand = `<a href="#home" class="brand"><img src="/assets/mark.svg" alt=""><span>오브제룸</span></a>`;
-  $("#rail").innerHTML =
-    `${brand}<nav aria-label="주 메뉴"><small>워크스페이스</small>${links(navs.slice(0, 3))}<small>커뮤니티</small>${links(navs.slice(3))}</nav><button class="profile" data-act="profile"><span class="avatar">${I("user", 19)}</span><span><b>${esc(s.user?.name || "게스트 컬렉터")}</b><small>${onDevice ? "이 기기에 저장 중" : s.user ? "내 계정 관리" : "로그인 · 회원가입"}</small></span>${I("right", 16)}</button>`;
-  $("#mobile-nav").innerHTML = links(navs);
+  const links = navs
+    .map(
+      ([p, i, n]) =>
+        `<a class="nav-link ${active === p ? "active" : ""}" href="#${p}" ${active === p ? 'aria-current="page"' : ""}>${I(i, 20)}<span>${n}</span>${p === "requests" && counts() ? `<b>${counts()}</b>` : ""}</a>`,
+    )
+    .join("");
+  const brand = `<a href="#home" class="brand"><img src="/assets/mascot.jpg" alt=""><span>오브제룸</span></a>`;
+  const switcher = onDevice
+    ? ib("온라인 연결", "connect", "globe")
+    : android
+      ? `<a href="${localHome}" class="icon-btn" aria-label="기기 보관함">${I("box", 19)}</a>`
+      : "";
+  $("#mobile-nav").innerHTML = links;
   $("#top").innerHTML =
-    `<div class="crumb">${I("room", 15)}<span>/</span>${label()}</div><div class="mobile-brand">${brand}</div><div class="utilities">${android ? (onDevice ? btn("온라인 연결", "connect", "account", "globe") : `<a class="account" href="${localHome}">기기 보관함</a>`) : ""}${ib("신청 알림", "requests", "bell", counts() ? "data-dot" : "")}<i></i>${btn(s.user ? esc(s.user.name) : "로그인", "profile", "account", "user")}</div>`;
+    `<div class="top-inner">${brand}<nav aria-label="주 메뉴">${links}</nav><div class="utilities">${switcher}${ib("배경 꾸미기", "custom-page", "image")}${ib("최애 컬러 변경", "palette", "palette")}${ib("신청 알림", "requests", "bell", counts() ? "data-dot" : "")}${btn(s.user ? `<span>${esc(s.user.name)}</span>` : "로그인", "profile", "account", "user", 'aria-label="내 계정 및 전시룸 설정"')}</div></div>`;
 }
 function head(title, desc, action = "") {
   return `<div class="page-head"><div><h1>${esc(title)}</h1><p>${esc(desc)}</p></div>${action}</div>`;
@@ -189,56 +210,62 @@ function stats(rows) {
   return `<div class="stats">${rows.map(([i, l, v, unit, color]) => `<div class="stat"><span class="stat-icon ${color}">${I(i, 21)}</span><div><small>${l}</small><strong>${v}<em>${unit}</em></strong></div></div>`).join("")}</div>`;
 }
 function home() {
-  const g = s.items;
-  return (
-    head(
-      "나의 컬렉션",
-      s.user ? "사진과 구매 기록을 한곳에 모아 보세요." : "스튜디오의 예시 컬렉션을 둘러보세요.",
-      btn("굿즈 등록", "add", "btn primary", "plus"),
-    ) +
-    `<section class="hero"><div><span class="hero-label">${I("room", 15)} MY DISPLAY ROOM</span><h2>${esc(s.user?.roomName || "나의 작은 수집방")}</h2><p>좋아하는 굿즈로 채운 나만의 전시 공간</p>${btn("전시룸 들어가기 " + I("arrow", 15), "room", "hero-button")}</div></section>` +
-    stats([
-      ["box", "소장 굿즈", money(g.length), "개", "sage"],
-      [
-        "wallet",
-        "총 구매 금액",
-        money(g.reduce((a, x) => a + x.price, 0)),
-        "원",
-        "peach",
-      ],
-      [
-        "heart",
-        "즐겨찾기",
-        money(g.filter((x) => x.favorite).length),
-        "개",
-        "rose",
-      ],
-    ]) +
-    `<section class="collection"><div class="section-head"><h2>굿즈 목록 <b>${g.length}</b></h2><div class="view-switch">${ib("리스트 보기", "list", "list", `aria-pressed="${s.view === "list"}"`)}${ib("격자 보기", "grid", "grid", `aria-pressed="${s.view === "grid"}"`)}</div></div>
- <div class="tabs" aria-label="굿즈 분류">${["전체", ...categories.filter((c) => g.some((x) => x.category === c)), "즐겨찾기"].map((c) => btn(esc(c), "filter", s.filter === c ? "chip selected" : "chip", "", `data-val="${c}" aria-pressed="${s.filter === c}"`)).join("")}</div>
- <div class="tools"><label class="search">${I("search", 17)}<input id="search" aria-label="굿즈 검색" placeholder="굿즈 이름, 시리즈 검색" value="${esc(s.query)}"></label>${pick(
+  const items = s.items;
+  const favorites = items.filter((g) => g.favorite);
+  const badge = s.user ? "" : '<span class="sample-tag">예시 컬렉션</span>';
+  const favRail =
+    favorites.length && s.user
+      ? `<section class="picks" aria-label="최애 바로가기"><button data-act="filter" data-val="즐겨찾기" class="pick-title">${I("heart", 17)} 최애 픽 ${I("right", 13)}</button><div>${favorites.map((g) => `<button data-act="detail" data-id="${g.id}" aria-label="${esc(g.name)}"><img src="${g.photo}" alt="" loading="lazy"><span>${esc(g.name)}</span></button>`).join("")}</div></section>`
+      : "";
+  return `<section class="hero">
+   <div class="wall"></div>${ib("배경 꾸미기", "custom-home", "image")}<div class="hero-copy">
+     <h1>${esc(s.user?.roomName || "나의 작은 수집방")}</h1>
+     <div class="totals"><button data-act="reset">소장 굿즈 <b>${items.length}</b></button><i></i><button data-act="filter" data-val="즐겨찾기">${I("heart", 15)} 최애 <b>${favorites.length}</b></button></div>
+     ${btn("전시룸 열기 " + I("arrow", 16), "room", "hero-button", "room")}
+   </div>
+ </section>${favRail}
+ <section class="collection"><div class="section-head"><h2>내 굿즈 <b>${items.length}</b>${badge}</h2><div class="heading-tools">${items.length ? `<label class="search">${I("search", 18)}<input type="search" id="search" aria-label="굿즈 검색" placeholder="이름, 작품, 멤버 검색" value="${esc(s.query)}"></label>` : ""}${btn("굿즈 등록", "add", "btn primary", "plus")}</div></div>
+ ${items.length ? filters() : ""}
+ <div id="goods-results">${results()}</div></section>
+ ${!s.user ? `<div class="sample-note">예시 컬렉션을 보고 있어요. ${btn("내 컬렉션 시작하기", "add", "text-btn")}</div>` : ""}`;
+}
+function filters() {
+  const filters = [
+    "전체",
+    "즐겨찾기",
+    ...categories.filter((c) => s.items.some((g) => g.category === c)),
+  ];
+  const series = [
+    ...new Set(s.items.map((g) => g.series).filter(Boolean)),
+  ].sort((a, b) => a.localeCompare(b, "ko"));
+  return `<div class="tools"><div class="tabs" aria-label="굿즈 분류">${filters.map((c) => btn(c === "즐겨찾기" ? "최애" : esc(c), "filter", s.filter === c ? "chip selected" : "chip", c === "즐겨찾기" ? "heart" : "", `data-val="${c}" aria-pressed="${s.filter === c}"`)).join("")}</div>
+ <div class="sort-tools">${series.length ? pick("작품·멤버", [["", "작품·멤버 전체"], ...series.map((v) => [v, v])], s.series, 'id="series"') : ""}
+ ${pick(
    "정렬",
    [
-     ["new", "구매일 최신순"],
-     ["old", "구매일 오래된순"],
+     ["new", "최신순"],
+     ["old", "오래된순"],
      ["price", "높은 가격순"],
      ["name", "이름순"],
    ],
    s.sort,
    'id="sort"',
- )}</div><div id="goods-results">${results()}</div></section>` +
-    (!s.user
-      ? `<div class="sample-note">예시 컬렉션을 보고 있어요. ${btn("내 컬렉션 시작하기", "add", "text-btn")}</div>`
-      : "")
-  );
+ )}
+ <div class="view-switch">${ib("리스트 보기", "list", "list", `aria-pressed="${s.view === "list"}"`)}${ib("격자 보기", "grid", "grid", `aria-pressed="${s.view === "grid"}"`)}</div></div></div>`;
+}
+function starter() {
+  return `<section class="starter"><h3>어떤 굿즈부터 기록할까요?</h3><p>종류를 고르면 바로 사진을 등록할 수 있어요.</p>
+ <div class="starter-grid">${demoItems.map((g) => `<button class="starter-card" data-act="start-category" data-val="${g.category}"><div><img src="${g.photo}" alt=""><span>${I("plus", 16)}</span></div><b>${g.category}</b></button>`).join("")}</div></section>`;
 }
 function results() {
+  if (!s.items.length) return starter();
   const q = s.query.trim().toLocaleLowerCase();
   const list = s.items.filter(
     (g) =>
       (s.filter === "전체" ||
         g.category === s.filter ||
         (s.filter === "즐겨찾기" && g.favorite)) &&
+      (!s.series || s.series === g.series) &&
       (g.name + " " + g.series).toLocaleLowerCase().includes(q),
   );
   list.sort((a, b) =>
@@ -251,21 +278,258 @@ function results() {
           : b.date.localeCompare(a.date),
   );
   if (!list.length)
-    return s.items.length
-      ? empty(
-          "search",
-          "찾으시는 굿즈가 없어요",
-          "검색어나 분류를 바꿔 보세요.",
-          btn("필터 초기화", "reset"),
-        )
-      : empty(
-          "box",
-          "첫 번째 굿즈를 기록해 보세요",
-          "사진 한 장과 구매 정보를 남기면 컬렉션이 시작돼요.",
-          btn("굿즈 등록", "add", "btn primary", "plus"),
-        );
-  return `<div class="${s.view === "grid" ? "goods-grid" : "goods-list"}">${list.map((g) => `<article class="goods"><button class="item-main" data-act="detail" data-id="${g.id}"><img loading="lazy" src="${g.photo}" alt=""><span class="item-info"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span><strong>${esc(g.name)}</strong><small>${esc(g.series || "시리즈 미지정")}</small></span><span class="item-numbers"><strong>${money(g.price)}원</strong><small>${dotted(g.date)}</small></span></button>${ib("즐겨찾기 " + (g.favorite ? "해제" : "추가"), "favorite", "heart", `data-id="${g.id}" aria-pressed="${g.favorite}"`)}</article>`).join("")}</div>`;
+    return empty(
+      s.filter === "즐겨찾기" ? "heart" : "search",
+      s.filter === "즐겨찾기"
+        ? "표시할 최애가 없어요"
+        : "찾으시는 굿즈가 없어요",
+      s.filter === "즐겨찾기"
+        ? "굿즈에 하트를 누르면 홈에 최애 픽이 생겨요."
+        : "검색어나 분류를 바꿔 보세요.",
+      btn("전체 굿즈 보기", "reset"),
+    );
+  return `<div class="${s.view === "grid" ? "goods-grid" : "goods-list"}">${list
+    .map(
+      (
+        g,
+      ) => `<article class="goods"><button class="item-main" data-act="detail" data-id="${g.id}">
+ <img loading="lazy" src="${g.photo}" alt=""><span class="item-info"><span class="item-tags"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span>${g.placement ? `<span class="display-tag">${I("room", 12)} 전시 중</span>` : ""}${g.mode !== "keep" ? `<span class="badge cat2">${accessLabels[g.mode]}</span>` : ""}</span>
+ <strong>${esc(g.name)}</strong>${g.series ? `<small>${esc(g.series)}</small>` : ""}</span>
+ <span class="item-numbers"><strong>${money(g.price)}원</strong><small>${dotted(g.date)}</small></span></button>
+ ${ib("최애 " + (g.favorite ? "해제" : "추가"), "favorite", "heart", `data-id="${g.id}" aria-pressed="${g.favorite}"`)}</article>`,
+    )
+    .join("")}</div>`;
 }
+const defaults = {
+  home: { theme: "pouch" },
+  page: { theme: "plain", opacity: 25 },
+  room: { theme: "ribbon" },
+};
+const themes = {
+  home: [
+    ["pouch", "딸기 파우치"],
+    ["cabinet", "노을 진열장"],
+    ["ribbon", "리본 조명"],
+    ["sky", "소다 체크"],
+  ],
+  page: [
+    ["plain", "밀크"],
+    ["check", "체크"],
+    ["dots", "도트"],
+    ["sky", "소다 체크"],
+  ],
+  room: [
+    ["ribbon", "딸기 리본"],
+    ["oak", "오크 선반"],
+    ["sage", "세이지"],
+    ["clay", "피치"],
+  ],
+};
+const names = { home: "홈 배너", page: "앱 배경", room: "전시룸" };
+let cache = {},
+  account,
+  draft,
+  area;
+const wallDB = new Promise((resolve, reject) => {
+  const req = indexedDB.open("goods-wallpapers", 1);
+  req.onupgradeneeded = () => req.result.createObjectStore("choices");
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+async function stored(key, value) {
+  const db = await wallDB;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("choices", value ? "readwrite" : "readonly");
+    const store = tx.objectStore("choices");
+    const req = value ? store.put(value, key) : store.get(key);
+    tx.oncomplete = () => resolve(req.result);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+async function loadWallpapers() {
+  const key = s.user?.id || "guest";
+  if (account === key) return;
+  account = key;
+  cache = {};
+  try {
+    const data = await stored(key);
+    if (account === key) cache = data || {};
+  } catch {
+    toast("저장한 배경을 열 수 없어 기본 배경을 적용했어요.");
+  }
+}
+function choiceFor(target) {
+  const saved = cache[target];
+  if (target === "room" && s.user && saved?.theme !== "photo")
+    return { theme: s.user.theme };
+  return saved || defaults[target];
+}
+function paintWall(el, value) {
+  el.className = "wall " + value.theme;
+  el.replaceChildren();
+  if (value.theme === "photo" && value.src) {
+    const image = new Image();
+    image.alt = "";
+    image.src = value.src;
+    image.draggable = false;
+    image.style.objectPosition = `${value.x}% ${value.y}%`;
+    image.style.transformOrigin = image.style.objectPosition;
+    image.style.transform = `scale(${value.zoom / 100})`;
+    image.style.opacity = (value.opacity ?? 100) / 100;
+    el.append(image);
+  }
+}
+function decorate() {
+  paintWall($("#page-wall"), choiceFor("page"));
+  if (s.page === "home") {
+    const hero = choiceFor("home");
+    paintWall($(".hero .wall"), hero);
+    $(".hero").classList.toggle(
+      "contrast",
+      !["pouch", "sky"].includes(hero.theme),
+    );
+  }
+  if (s.page === "room") {
+    paintWall($("#stage .wall"), choiceFor("room"));
+  }
+}
+function showStyle(target) {
+  area = target;
+  const previous = choiceFor(target);
+  draft = { ...previous };
+
+  modal(
+    "내 취향으로 꾸미기",
+    `<div class="style-tabs" role="group" aria-label="꾸밀 영역">${Object.entries(
+      names,
+    )
+      .map(([k, n]) =>
+        btn(
+          n,
+          "style-tab",
+          "chip" + (area === k ? " selected" : ""),
+          "",
+          `data-val="${k}" aria-pressed="${area === k}"`,
+        ),
+      )
+      .join("")}</div>
+ <section class="wall-form">
+ <div class="wall-preview ${target}"><div class="wall"></div>${target === "home" ? "<b>나의 작은 수집방</b>" : target === "page" ? "<b>내 굿즈</b>" : ""}</div>
+ <div class="wall-choices">${themes[target].map(([key, name]) => `<button type="button" data-act="preset" data-val="${key}"><span class="wall ${key}"></span>${name}</button>`).join("")}</div>
+ <div class="wall-upload">${btn("내 사진 선택", "choose-wall", "btn", "camera")}<input hidden type="file" id="wall-file" accept="image/*">${btn("기본값 복원", "default-wall", "text-btn")}</div>
+ <div class="adjust" hidden>${[["zoom", "확대", 100, 260], ["x", "좌우 위치", 0, 100], ["y", "상하 위치", 0, 100], ...(target === "page" ? [["opacity", "선명도", 10, 70]] : [])].map(([key, name, min, max]) => `<label>${name}<input type="range" data-adjust="${key}" min="${min}" max="${max}"><output></output></label>`).join("")}</div>
+ <p class="hint">${target === "room" && !onDevice && s.user ? "기본 테마는 공개한 방에도 적용돼요. 내 사진은 이 기기에서만 보여요." : "선택한 배경 사진은 이 기기에만 저장돼요."}</p>
+ <p class="form-error" role="alert"></p>${btn("배경 적용", "save-wall", "btn primary wide", "check")}</section>`,
+  );
+  if (target === "home" && $(".hero"))
+    $(".wall-preview").style.aspectRatio =
+      $(".hero").offsetWidth / $(".hero").offsetHeight;
+  if (target === "page")
+    $(".wall-preview").style.aspectRatio =
+      window.innerWidth / window.innerHeight;
+  refreshPreview();
+}
+function refreshPreview() {
+  paintWall($(".wall-preview .wall"), draft);
+  document
+    .querySelectorAll(".wall-choices button")
+    .forEach((b) =>
+      b.setAttribute("aria-pressed", b.dataset.val === draft.theme),
+    );
+  $(".adjust").hidden = draft.theme !== "photo";
+  if (draft.theme === "photo")
+    document.querySelectorAll("[data-adjust]").forEach((input) => {
+      input.value = draft[input.dataset.adjust];
+      input.nextElementSibling.textContent = input.value + "%";
+    });
+}
+async function pickWallpaper(file) {
+  if (!file) return;
+  const form = $(".wall-form"),
+    save = form.querySelector('[data-act="save-wall"]');
+  save.disabled = true;
+  const src = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 2400 / Math.max(image.width, image.height));
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    if (!form.isConnected) return;
+    draft = {
+      theme: "photo",
+      src: canvas.toDataURL("image/jpeg", 0.88),
+      x: 50,
+      y: 50,
+      zoom: 100,
+      opacity: area === "page" ? 35 : 100,
+    };
+
+    form.querySelector(".form-error").textContent = "";
+    refreshPreview();
+  } catch {
+    form.querySelector(".form-error").textContent =
+      "사진을 열지 못했어요. 다른 사진을 골라 주세요.";
+  } finally {
+    URL.revokeObjectURL(src);
+    save.disabled = false;
+  }
+}
+async function saveWall() {
+  const target = area,
+    value = { ...draft },
+    key = account;
+  const previous = cache;
+  const next = { ...cache, [target]: value };
+  try {
+    await stored(key, next);
+    if (target === "room" && s.user && value.theme !== "photo") {
+      try {
+        s.user = await api("profile", "PATCH", {
+          ...s.user,
+          theme: value.theme,
+        });
+      } catch (error) {
+        await stored(key, previous);
+        throw error;
+      }
+    }
+    if (key !== account) return;
+    cache = next;
+    close();
+    render();
+    toast("선택한 배경을 적용했어요.");
+  } catch (error) {
+    if ($(".wall-form .form-error"))
+      $(".wall-form .form-error").textContent =
+        error.name === "QuotaExceededError"
+          ? "기기에 저장할 공간이 부족해요."
+          : error.message;
+  }
+}
+document.addEventListener("change", (e) => {
+  if (e.target.id === "wall-file") {
+    pickWallpaper(e.target.files[0]);
+    e.target.value = "";
+  }
+});
+document.addEventListener("input", (e) => {
+  const key = e.target.dataset.adjust;
+  if (!key) return;
+  draft[key] = +e.target.value;
+  e.target.nextElementSibling.textContent = e.target.value + "%";
+  const img = $(".wall-preview img");
+  img.style.objectPosition = `${draft.x}% ${draft.y}%`;
+  img.style.transformOrigin = img.style.objectPosition;
+  img.style.transform = `scale(${draft.zoom / 100})`;
+  img.style.opacity = draft.opacity / 100;
+});
 function art(g) {
   const p = g.placement;
   return `<button class="art ${s.selected === g.id ? "chosen" : ""}" data-act="${s.draft ? "select-art" : "detail"}" data-id="${g.id}" aria-label="${esc(g.name)}" style="left:${p.x}%;top:${p.y}%;width:${p.size}%"><img src="${g.photo}" alt="" draggable="false"></button>`;
@@ -289,20 +553,24 @@ function room() {
       visit
         ? u.name + " 컬렉터의 공개 전시룸"
         : "내가 모은 굿즈를 원하는 자리에 전시해요.",
-      action,
+      visit
+        ? action
+        : `<div class="room-actions">${s.draft ? btn("자동 정렬", "arrange", "btn", "grid") : btn("배경 꾸미기", "custom-room", "btn", "image")}${action}</div>`,
     ) +
-    `<section class="display-wrap"><div class="display-bar"><span>${I("room", 17)} ${esc(u.name)}의 전시</span><span>${I(u.public ? "globe" : "lock", 14)} ${u.public ? "공개" : "비공개"}</span></div><div class="stage ${u.theme} ${s.draft ? "editing" : ""}" id="stage">${shown.map(art).join("")}${shown.length ? "" : '<span class="stage-empty">전시할 굿즈를 배치해 주세요</span>'}</div>${controls}</section>
+    `<section class="display-wrap"><div class="display-bar"><span>${I("room", 17)} 전시 중 ${shown.length}개</span><span>${I(u.public ? "globe" : "lock", 14)} ${u.public ? "공개" : "비공개"}</span></div><div class="stage ${u.theme} ${s.draft ? "editing" : ""}" id="stage">${visit ? "" : '<div class="wall"></div>'}${shown.map(art).join("")}${shown.length ? "" : visit ? '<span class="stage-empty">아직 전시한 굿즈가 없어요.</span>' : s.draft ? '<span class="stage-empty">아래에서 굿즈를 골라 주세요.</span>' : items.length ? btn("첫 굿즈 배치하기", "edit-room", "btn stage-empty", "plus") : btn("전시할 굿즈 등록", "add", "btn stage-empty", "plus")}</div>${controls}</section>
  <div class="section-head"><h2>${s.draft ? "배치할 굿즈" : "소장 굿즈"} <b>${items.length}</b></h2>${!visit && !s.draft ? btn("전시룸 설정", "profile", "btn small", "settings") : ""}${u.public && !s.draft ? btn("링크 복사", "share", "btn small", "share", `data-id="${u.id}"`) : ""}</div>
  <div class="tray">${items.map((g) => `<button data-act="${s.draft ? "place" : "detail"}" data-id="${g.id}" class="tray-card"><img src="${g.photo}" alt=""><span><b>${esc(g.name)}</b><small>${s.draft ? (g.placement ? "전시 중" : "배치하기") : accessLabels[g.mode]}</small></span></button>`).join("")}</div>${items.length ? "" : empty("box", "아직 등록된 굿즈가 없어요", visit ? "컬렉터가 굿즈를 추가하면 여기에 표시돼요." : "컬렉션에 굿즈를 먼저 등록해 주세요.", visit ? "" : btn("굿즈 등록", "add"))}`
   );
 }
 const colors = [
-  "#3c6552",
-  "#d77c4d",
-  "#d2ab64",
-  "#8b9182",
-  "#a88279",
-  "#788da2",
+  "var(--accent)",
+  "#9874dc",
+  "#efac55",
+  "#53baa9",
+  "#659ce3",
+  "#ef809b",
+  "#e47747",
+  "#676395",
 ];
 function ledger() {
   const months = [...new Set(s.items.map((g) => g.date.slice(0, 7)))]
@@ -353,7 +621,7 @@ function ledger() {
       "분석 기준",
       [
         ["category", "카테고리별"],
-        ["series", "시리즈별"],
+        ["series", "작품·멤버별"],
       ],
       s.group,
       'id="group"',
@@ -365,14 +633,23 @@ function connectPanel(page) {
   return `<div class="panel connection"><h3>온라인 컬렉션 열기</h3>
     <p>USB로 연결한 PC의 오브제룸 서버에서 로그인하면 공개 전시룸과 구매·교환 신청을 이용할 수 있어요.</p>
     <p>기기 보관함의 사진과 기록은 이 태블릿에만 저장됩니다. 온라인 계정의 컬렉션은 별도로 관리해요.</p>
-    <a class="btn green" href="${onlineHome}#${page}">서버 연결하기 ${I("arrow",16)}</a></div>`;
+    <a class="btn green" href="${onlineHome}#${page}">서버 연결하기 ${I("arrow", 16)}</a></div>`;
 }
 function explore() {
-  if (onDevice) return head("공개 전시룸","다른 컬렉터의 전시를 둘러보세요.") + connectPanel("explore");
-  const cover = (u) => u.id === "studio" ? '<div class="room-cover studio"></div>' :
-    `<div class="stage room-preview ${u.theme}" aria-hidden="true">${u.pieces.map(({id,placement:p}) =>
-      `<span class="art" style="left:${p.x}%;top:${p.y}%;width:${p.size}%"><img loading="lazy" src="/api/photos/${id}" alt=""></span>`
-    ).join("")}</div>`;
+  if (onDevice)
+    return (
+      head("공개 전시룸", "다른 컬렉터의 전시를 둘러보세요.") +
+      connectPanel("explore")
+    );
+  const cover = (u) =>
+    u.id === "studio"
+      ? '<div class="room-cover studio"></div>'
+      : `<div class="stage room-preview ${u.theme}" aria-hidden="true">${u.pieces
+          .map(
+            ({ id, placement: p }) =>
+              `<span class="art" style="left:${p.x}%;top:${p.y}%;width:${p.size}%"><img loading="lazy" src="/api/photos/${id}" alt=""></span>`,
+          )
+          .join("")}</div>`;
   return (
     head(
       "공개 전시룸",
@@ -382,7 +659,10 @@ function explore() {
   );
 }
 function requests() {
-  if (onDevice) return head("신청함","구매와 교환 신청을 관리해요.") + connectPanel("requests");
+  if (onDevice)
+    return (
+      head("신청함", "구매와 교환 신청을 관리해요.") + connectPanel("requests")
+    );
   if (!s.user)
     return (
       head("신청함", "구매와 교환 신청을 관리해요.") +
@@ -441,6 +721,7 @@ function render() {
   chrome();
   const pages = { home, room, visit: room, ledger, explore, requests };
   $("#content").innerHTML = pages[s.page]();
+  decorate();
   $("#content").setAttribute("aria-busy", "false");
   document.title = label() + " · 오브제룸";
 }
@@ -459,17 +740,20 @@ function profile() {
   }
   const u = s.user;
   if (onDevice) {
-    modal("기기 보관함 설정", `<form id="profile-form">
+    modal(
+      "기기 보관함 설정",
+      `<form id="profile-form">
       <label>닉네임<input name="name" value="${esc(u.name)}" maxlength="24" required></label>
       <label>전시룸 이름<input name="roomName" value="${esc(u.roomName)}" maxlength="44" required></label>
-      <label>전시룸 배경${pick("전시룸 배경", Object.entries(backdrops), u.theme, 'name="theme"')}</label>
+
       <p class="form-intro">기기에 저장한 컬렉션은 비공개예요. 앱을 삭제하면 기기 보관함의 기록도 삭제됩니다.</p>
-      <p class="form-error" role="alert"></p><button class="btn primary">변경 저장</button></form>`);
+      <p class="form-error" role="alert"></p><button class="btn primary">변경 저장</button></form>`,
+    );
     return;
   }
   modal(
     "계정 및 전시룸 설정",
-    `<form id="profile-form"><label>닉네임<input name="name" value="${esc(u.name)}" maxlength="24" required></label><label>전시룸 이름<input name="roomName" value="${esc(u.roomName)}" maxlength="44" required></label><label>전시룸 배경${pick("전시룸 배경", Object.entries(backdrops), u.theme, 'name="theme"')}</label><label class="toggle-row"><span><b>전시룸 공개</b><small>방 배치와 소장 목록을 다른 컬렉터에게 공개해요. 구매가와 메모는 나만 볼 수 있어요.</small></span><input type="checkbox" name="public" ${u.public ? "checked" : ""}></label><p class="form-error" role="alert"></p><div class="actions">${btn("로그아웃", "logout", "text-btn")}<button class="btn primary">변경 저장</button></div></form>`,
+    `<form id="profile-form"><label>닉네임<input name="name" value="${esc(u.name)}" maxlength="24" required></label><label>전시룸 이름<input name="roomName" value="${esc(u.roomName)}" maxlength="44" required></label><label class="toggle-row"><span><b>전시룸 공개</b><small>방 배치와 소장 목록을 다른 컬렉터에게 공개해요. 구매가와 메모는 나만 볼 수 있어요.</small></span><input type="checkbox" name="public" ${u.public ? "checked" : ""}></label><p class="form-error" role="alert"></p><div class="actions">${btn("로그아웃", "logout", "text-btn")}<button class="btn primary">변경 저장</button></div></form>`,
   );
 }
 const today = () => {
@@ -478,17 +762,17 @@ const today = () => {
     .toISOString()
     .slice(0, 10);
 };
-function goodsForm(g) {
+function goodsForm(g, category) {
   photoDraft = null;
   modal(
     g ? "굿즈 수정" : "굿즈 등록",
     `<form id="goods-form" data-id="${g?.id || ""}"><div class="photo-upload"><div id="photo-preview">${g ? `<img src="${g.photo}" alt="등록된 사진">` : I("camera", 35)}</div><div><b>굿즈 사진</b><small>앨범에서 고르거나 바로 촬영해요.</small><div class="actions">${btn("사진 선택", "upload", "btn small")}${btn("촬영", "capture", "btn small", "camera")}</div></div><input hidden type="file" id="file" accept="image/*"><input hidden type="file" id="camera" capture="environment" accept="image/*"></div>
- <label>굿즈 이름<input name="name" value="${esc(g?.name)}" placeholder="예) 우주곰 탐사대 피규어" required maxlength="80"></label><div class="form-cols"><label>카테고리${pick(
+ <label>굿즈 이름<input name="name" value="${esc(g?.name)}" placeholder="예) 첫 팬미팅 한정 포토카드" required maxlength="80"></label><div class="form-cols"><label>카테고리${pick(
    "카테고리",
    categories.map((c) => [c, c]),
-   g?.category || categories[0],
+   g?.category || category || categories[0],
    'name="category"',
- )}</label><label>시리즈 · 작품명<input name="series" value="${esc(g?.series)}" maxlength="80" placeholder="선택 입력"></label></div><div class="form-cols"><label>구매일<input type="date" name="date" value="${g?.date || today()}" required></label><label>구매 가격 (원)<input type="number" inputmode="numeric" name="price" min="0" max="9999999999" step="1" value="${g?.price ?? ""}" required placeholder="0"></label></div>${onDevice ? '<input type="hidden" name="mode" value="keep">' : `<label>거래 상태${pick("거래 상태", Object.entries(accessLabels), g?.mode || "keep", 'name="mode"')}</label>`}<label>나만의 메모<textarea name="note" rows="2" maxlength="2000" placeholder="구매처나 기억하고 싶은 이야기를 적어 주세요.">${esc(g?.note)}</textarea></label><p class="form-error" role="alert"></p><button class="btn primary wide">${g ? "수정 저장" : "굿즈 등록하기"}</button></form>`,
+ )}</label><label>작품 · 그룹 · 멤버<input name="series" value="${esc(g?.series)}" maxlength="80" list="series-options" placeholder="선택 입력"><datalist id="series-options">${[...new Set(s.items.map((g) => g.series).filter(Boolean))].map((name) => `<option value="${esc(name)}"></option>`).join("")}</datalist></label></div><div class="form-cols"><label>구매일<input type="date" name="date" value="${g?.date || today()}" required></label><label>구매 가격 (원)<input type="number" inputmode="numeric" name="price" min="0" max="9999999999" step="1" value="${g?.price ?? ""}" required placeholder="0"></label></div>${onDevice ? '<input type="hidden" name="mode" value="keep">' : `<label>거래 상태${pick("거래 상태", Object.entries(accessLabels), g?.mode || "keep", 'name="mode"')}</label>`}<label>나만의 메모<textarea name="note" rows="2" maxlength="2000" placeholder="구매처나 기억하고 싶은 이야기를 적어 주세요.">${esc(g?.note)}</textarea></label><p class="form-error" role="alert"></p><button class="btn primary wide">${g ? "수정 저장" : "굿즈 등록하기"}</button></form>`,
   );
 }
 async function readPhoto(file) {
@@ -537,7 +821,14 @@ function detail(id) {
     `<div class="detail-photo"><img src="${g.photo}" alt="${esc(g.name)}"></div><div class="detail-title"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span><h3>${esc(g.name)}</h3><p>${esc(g.series || "시리즈 미지정")}</p></div><dl class="detail-fields">${!publicItem ? `<dt>구매 가격</dt><dd>${money(g.price)}원</dd><dt>구매일</dt><dd>${dotted(g.date)}</dd>` : ""}<dt>거래 상태</dt><dd>${accessLabels[g.mode]}</dd></dl>${!publicItem && g.note ? `<h4>나만의 메모</h4><p class="note">${esc(g.note)}</p>` : ""}<div class="actions">${
       own
         ? btn("삭제", "delete", "btn danger", "", `data-id="${id}"`) +
-          btn("굿즈 수정", "edit", "btn green", "edit", `data-id="${id}"`)
+          btn(
+            g.placement ? "전시 해제" : "내 방에 전시",
+            "display-item",
+            "btn",
+            "room",
+            `data-id="${id}"`,
+          ) +
+          btn("수정", "edit", "btn green", "edit", `data-id="${id}"`)
         : publicItem && s.visit.user.id !== s.user?.id
           ? ["sell", "trade"]
               .filter((k) => g.mode === k || g.mode === "both")
@@ -570,10 +861,26 @@ function confirmAction(title, message, action, id, val = "", label = "확인") {
     `<p class="form-intro">${esc(message)}</p><div class="actions">${btn("돌아가기", "close")}${btn(label, action, "btn green", "", `data-id="${id}" data-val="${val}"`)}</div>`,
   );
 }
+function freeSpot(items) {
+  for (const y of [34.6, 73.6]) {
+    for (const x of [50, 29, 71, 10, 90]) {
+      if (
+        !items.some(
+          (g) =>
+            g.placement &&
+            Math.abs(g.placement.x - x) < 17 &&
+            Math.abs(g.placement.y - y) < 24,
+        )
+      )
+        return { x, y, size: 18 };
+    }
+  }
+  return { x: 50, y: 50, size: 18 };
+}
 function selectArt(id) {
   s.selected = id;
   const g = s.draft.find((x) => x.id === id);
-  if (!g.placement) g.placement = { x: 50, y: 50, size: 18 };
+  if (!g.placement) g.placement = freeSpot(s.draft);
   render();
 }
 function clampArt(p) {
@@ -589,6 +896,76 @@ async function action(a, el) {
     return;
   }
   switch (a) {
+    case "palette":
+      paletteDialog();
+      return;
+    case "color":
+      localStorage.setItem("goods-palette", val);
+      setPalette(val);
+      close();
+      toast("최애 컬러를 적용했어요.");
+      return;
+    case "custom-home":
+      showStyle("home");
+      return;
+    case "custom-room":
+      showStyle("room");
+      return;
+    case "custom-page":
+      showStyle("page");
+      return;
+    case "style-tab":
+      showStyle(val);
+      return;
+    case "preset":
+      draft = { theme: val };
+      refreshPreview();
+      return;
+    case "default-wall":
+      draft = { ...defaults[area] };
+      refreshPreview();
+      return;
+    case "choose-wall":
+      $("#wall-file").click();
+      return;
+    case "save-wall":
+      await saveWall();
+      return;
+    case "start-category":
+      return authNeeded(() => goodsForm(null, val));
+    case "display-item": {
+      const item = s.items.find((g) => g.id === id);
+      const placement = item.placement ? null : freeSpot(s.items);
+      await api("layout", "PUT", { placements: [{ id, placement }] });
+      item.placement = placement;
+      close();
+      render();
+      toast(placement ? "내 전시룸에 올렸어요." : "전시룸에서 내렸어요.");
+      return;
+    }
+    case "arrange": {
+      const selected = s.draft.filter((g) => g.placement);
+      if (!selected.length) {
+        toast("전시할 굿즈를 먼저 골라 주세요.");
+        return;
+      }
+      if (selected.length > 16) {
+        toast("자동 정렬은 한 번에 16개까지 가능해요.");
+        return;
+      }
+      const perRow = Math.ceil(selected.length / 2);
+      selected.forEach((g, i) => {
+        const size = Math.min(19, 84 / perRow);
+        const inRow = i < perRow ? perRow : selected.length - perRow;
+        g.placement = {
+          x: 50 + ((i % perRow) - (inRow - 1) / 2) * Math.min(25, 91 / perRow),
+          y: (i < perRow ? 49 : 88) - size * 0.8,
+          size,
+        };
+      });
+      render();
+      return;
+    }
     case "close":
       close();
       return;
@@ -613,6 +990,7 @@ async function action(a, el) {
       s.user = null;
       s.month = "all";
       s.filter = "전체";
+      s.series = "";
       s.query = "";
       await personal();
       close();
@@ -645,21 +1023,31 @@ async function action(a, el) {
         await api("goods/" + id, "PATCH", { favorite });
         g.favorite = favorite;
         render();
-        toast(favorite ? "즐겨찾기에 추가했어요." : "즐겨찾기에서 해제했어요.");
+        toast(favorite ? "최애 픽에 추가했어요." : "최애 픽에서 뺐어요.");
         return;
       }
     case "filter":
+      if (el.closest(".hero,.picks")) {
+        s.query = "";
+        s.series = "";
+      }
       s.filter = val;
       render();
+      $(".tabs .selected")?.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+      });
       return;
     case "list":
     case "grid":
       s.view = a;
+      localStorage.setItem("goods-view", a);
       render();
       return;
     case "reset":
       s.query = "";
       s.filter = "전체";
+      s.series = "";
       render();
       return;
     case "delete":
@@ -676,6 +1064,7 @@ async function action(a, el) {
       await api("goods/" + id, "DELETE");
       await personal();
       s.filter = "전체";
+      s.series = "";
       s.month = "all";
       close();
       render();
@@ -784,6 +1173,7 @@ document.addEventListener("submit", async (e) => {
       );
       await personal();
       s.filter = "전체";
+      s.series = "";
       s.query = "";
       s.month = "all";
       close();
@@ -801,12 +1191,18 @@ document.addEventListener("submit", async (e) => {
       await personal();
       close();
       s.filter = "전체";
+      s.series = "";
       s.query = "";
+      if (s.draft) {
+        s.draft = structuredClone(s.items);
+        s.selected = null;
+      }
       render();
       toast(id ? "변경 내용을 저장했어요." : "컬렉션에 굿즈를 등록했어요.");
     } else if (f.id === "profile-form") {
       s.user = await api("profile", "PATCH", {
         ...b,
+        theme: s.user.theme,
         public: f.elements.public?.checked ?? false,
       });
       close();
@@ -849,7 +1245,7 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("change", (e) => {
   const el = e.target;
-  if (["sort", "month", "group"].includes(el.id)) {
+  if (["sort", "month", "group", "series"].includes(el.id)) {
     s[el.id] = el.value;
     render();
   }
