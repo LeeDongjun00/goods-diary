@@ -32,6 +32,7 @@ const paths = {
   book: '<path d="M4 3h14a2 2 0 0 1 2 2v16H6a2 2 0 0 1-2-2zM4 17h16M8 7h8"/>',
   spark:
     '<path d="m12 2 2.8 7.2L22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8z"/>',
+  refresh: '<path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/>',
   ticket:
     '<path d="M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4zM15 5v2m0 4v2m0 4v2"/>',
   settings:

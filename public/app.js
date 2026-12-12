@@ -1,9 +1,13 @@
+import { neighbors } from "./neighbors.js";
 import { categories, accessLabels, demoUser, demoItems } from "./catalog.js";
 import { icon as I } from "./icons.js";
 
 const android = navigator.userAgent.includes("MyGoodsAndroid/1");
 const onDevice =
   android && location.origin === "https://appassets.androidplatform.net";
+let demoSocial =
+  (localStorage.getItem("goods-social-demo") ?? (onDevice ? "on" : "off")) ===
+  "on";
 const localHome = "https://appassets.androidplatform.net/";
 const onlineHome = "http://127.0.0.1:3218/";
 
@@ -36,7 +40,7 @@ const navs = [
   ["home", "stack", "컬렉션"],
   ["room", "room", "내 전시룸"],
   ["ledger", "wallet", "가계부"],
-  ["explore", "globe", "구경하기"],
+  ["explore", "globe", "소통"],
   ["requests", "inbox", "신청함"],
   ["settings", "settings", "설정"],
 ];
@@ -142,7 +146,11 @@ async function route() {
         : navs.some((n) => n[0] === page)
           ? page
           : "home";
-  s.draft = null;
+  s.draft =
+    s.page === "room" && id === "edit" && s.user && s.items.length
+      ? structuredClone(s.items)
+      : null;
+  if (s.draft) history.replaceState(null, "", "#room");
   s.selected = null;
   if ($("#dialog").open) close();
   try {
@@ -154,15 +162,17 @@ async function route() {
       if (seq !== sequence) return;
     }
     if (s.page === "explore") {
-      const rooms = await api("rooms");
+      const rooms = demoSocial ? [] : await api("rooms");
       if (seq !== sequence) return;
       s.rooms = rooms;
     }
     if (s.page === "visit") {
+      const local = neighbors.find((r) => r.user.id === id);
       const r =
-        id === "studio"
+        local ||
+        (id === "studio"
           ? { user: demoUser, items: demoItems }
-          : await api("rooms/" + encodeURIComponent(id));
+          : await api("rooms/" + encodeURIComponent(id)));
       if (seq !== sequence) return;
       s.visit = r;
     }
@@ -229,7 +239,7 @@ function settings() {
   );
   const banner = themes.home.find(([key]) => key === choiceFor("home").theme);
   const sample = sampling();
-  return `<section class="preferences"><h1>설정</h1>
+  return `<section class="preferences">
     <button class="my-profile" data-act="profile">
       <img src="/assets/headphone-cat.png" alt="">
       <span><strong>${esc(s.user?.name || "로그인")}</strong>
@@ -263,9 +273,6 @@ function settings() {
       ${onDevice ? "<p>샘플 보관함에서 추가하거나 바꾼 기록은 내 보관함과 별도로 저장돼요.</p>" : ""}
       </section>
     </div></section>`;
-}
-function head(title, desc, action = "") {
-  return `<div class="page-head"><div><h1>${esc(title)}</h1><p>${esc(desc)}</p></div>${action}</div>`;
 }
 function stats(rows) {
   return `<div class="stats">${rows.map(([i, l, v, unit, color]) => `<div class="stat"><span class="stat-icon ${color}">${I(i, 21)}</span><div><small>${l}</small><strong>${v}<em>${unit}</em></strong></div></div>`).join("")}</div>`;
@@ -475,6 +482,8 @@ function decorate() {
         !["pouch", "sky"].includes(hero.theme),
     );
   }
+  if (s.page === "explore" && $(".social-mine .wall"))
+    paintWall($(".social-mine .wall"), choiceFor("room"));
   if (s.page === "room") {
     paintWall($("#stage .wall"), choiceFor("room"));
   }
@@ -650,20 +659,12 @@ function room() {
   const controls = s.draft
     ? `<div class="editor-tools"><span>${s.selected ? "선택한 굿즈 크기" : "굿즈를 선택하고 끌어 배치하세요."}</span>${s.selected ? `<input type="range" aria-label="굿즈 크기" id="art-size" min="10" max="35" value="${s.draft.find((g) => g.id === s.selected).placement.size}">${btn("전시 해제", "remove-art", "btn small")}` : ""}${btn("편집 취소", "cancel-layout", "text-btn")}</div>`
     : "";
-  return (
-    head(
-      u.roomName,
-      visit
-        ? u.name + " 컬렉터의 공개 전시룸"
-        : "내가 모은 굿즈를 원하는 자리에 전시해요.",
-      visit
-        ? action
-        : `<div class="room-actions">${s.draft ? btn("자동 정렬", "arrange", "btn", "grid") : btn("배경 꾸미기", "custom-room", "btn", "image")}${action}</div>`,
-    ) +
-    `<section class="display-wrap"><div class="display-bar"><span>${I("room", 17)} 전시 중 ${shown.length}개</span><span>${I(u.public ? "globe" : "lock", 14)} ${u.public ? "공개" : "비공개"}</span></div><div class="stage ${u.theme} ${s.draft ? "editing" : ""}" id="stage">${visit ? "" : '<div class="wall"></div>'}${shown.map(art).join("")}${shown.length ? "" : visit ? '<span class="stage-empty">아직 전시한 굿즈가 없어요.</span>' : s.draft ? '<span class="stage-empty">아래에서 굿즈를 골라 주세요.</span>' : items.length ? btn("첫 굿즈 배치하기", "edit-room", "btn stage-empty", "plus") : btn("전시할 굿즈 등록", "add", "btn stage-empty", "plus")}</div>${controls}</section>
- <div class="section-head"><h2>${s.draft ? "배치할 굿즈" : "소장 굿즈"} <b>${items.length}</b></h2>${!visit && !s.draft ? btn("전시룸 설정", "profile", "btn small", "settings") : ""}${u.public && !s.draft ? btn("링크 복사", "share", "btn small", "share", `data-id="${u.id}"`) : ""}</div>
- <div class="tray">${items.map((g) => `<button data-act="${s.draft ? "place" : "detail"}" data-id="${g.id}" class="tray-card"><img src="${g.photo}" alt=""><span><b>${esc(g.name)}</b><small>${s.draft ? (g.placement ? "전시 중" : "배치하기") : tradeLabel(g)}</small></span></button>`).join("")}</div>${items.length ? "" : empty("box", "아직 등록된 굿즈가 없어요", visit ? "컬렉터가 굿즈를 추가하면 여기에 표시돼요." : "컬렉션에 굿즈를 먼저 등록해 주세요.", visit ? "" : btn("굿즈 등록", "add"))}`
-  );
+  return `<section class="display-wrap"><div class="display-bar">
+    <div class="room-meta"><strong>${esc(u.roomName)}</strong><span>${I(u.public ? "globe" : "lock", 14)} ${visit ? esc(u.name) : u.public ? "공개" : "비공개"} · 전시 ${shown.length}개</span></div>
+    <div class="room-actions">${visit ? action : (s.draft ? btn("자동 정렬", "arrange", "btn small", "grid") : ib("배경 꾸미기", "custom-room", "image")) + action}</div>
+    </div><div class="stage ${u.theme} ${s.draft ? "editing" : ""}" id="stage">${visit ? "" : '<div class="wall"></div>'}${shown.map(art).join("")}${shown.length ? "" : visit ? '<span class="stage-empty">아직 전시한 굿즈가 없어요.</span>' : s.draft ? '<span class="stage-empty">아래에서 굿즈를 골라 주세요.</span>' : items.length ? btn("첫 굿즈 배치하기", "edit-room", "btn stage-empty", "plus") : btn("전시할 굿즈 등록", "add", "btn stage-empty", "plus")}</div>${controls}</section>
+ <div class="section-head"><h2>${s.draft ? "배치할 굿즈" : "소장 굿즈"} <b>${items.length}</b></h2>${!visit && !s.draft ? btn("전시룸 설정", "profile", "btn small", "settings") : ""}${u.public && !u.local && !s.draft ? btn("링크 복사", "share", "btn small", "share", `data-id="${u.id}"`) : ""}</div>
+ <div class="tray">${items.map((g) => `<button data-act="${s.draft ? "place" : "detail"}" data-id="${g.id}" class="tray-card"><img src="${g.photo}" alt=""><span><b>${esc(g.name)}</b><small>${s.draft ? (g.placement ? "전시 중" : "배치하기") : tradeLabel(g)}</small></span></button>`).join("")}</div>${items.length ? "" : empty("box", "아직 등록된 굿즈가 없어요", visit ? "컬렉터가 굿즈를 추가하면 여기에 표시돼요." : "컬렉션에 굿즈를 먼저 등록해 주세요.", visit ? "" : btn("굿즈 등록", "add") + (onDevice && !sampling() ? btn("샘플로 꾸미기", "switch-storage", "text-btn", "spark", 'data-val="room"') : ""))}`;
 }
 const colors = [
   "var(--accent)",
@@ -887,22 +888,19 @@ function ledger() {
     return `${colors[i % colors.length]} ${start}% ${acc}%`;
   });
   return (
-    head(
-      sampling() ? "샘플 가계부" : "굿즈 가계부",
-      "수입과 지출을 기록하고 구매 내역에서 굿즈를 등록해요.",
-      '<div class="ledger-actions">' +
-        pick(
-          "조회 기간",
-          [
-            ["all", "전체 기간"],
-            ...months.map((m) => [m, m.replace("-", "년 ") + "월"]),
-          ],
-          s.month,
-          'id="month"',
-        ) +
-        ib("가계부 내역 등록", "new-entry", "plus") +
-        "</div>",
+    '<div class="ledger-actions">' +
+    pick(
+      "조회 기간",
+      [
+        ["all", "전체 기간"],
+        ...months.map((m) => [m, m.replace("-", "년 ") + "월"]),
+      ],
+      s.month,
+      'id="month"',
     ) +
+    ib("가계부 내역 등록", "new-entry", "plus") +
+    (sampling() ? btn("샘플 종료", "switch-storage", "exit-sample") : "") +
+    "</div>" +
     stats([
       ["wallet", "구매 합계", money(total), "원", "peach"],
       ["box", "수입 합계", money(income), "원", "sage"],
@@ -929,96 +927,103 @@ function connectPanel(page) {
     <a class="btn green" href="${onlineHome}#${page}">서버 연결하기 ${I("arrow", 16)}</a></div>`;
 }
 function marketTabs() {
-  return `<div class="market-tabs"><a href="#explore" ${s.page === "explore" ? 'aria-current="page"' : ""}>${I("room", 17)} 공개 전시룸</a><a href="#boards" ${s.page === "boards" ? 'aria-current="page"' : ""}>${I("ticket", 18)} 도전 복권</a></div>`;
+  return `<div class="market-tabs"><a href="#explore" ${s.page === "explore" ? 'aria-current="page"' : ""}>${I("room", 17)} 전시룸</a><a href="#boards" ${s.page === "boards" ? 'aria-current="page"' : ""}>${I("ticket", 18)} 도전 복권</a></div>`;
+}
+function roomCover(user, items, own = false) {
+  return `<div class="stage room-preview ${user.theme}" aria-hidden="true">
+    ${own ? '<div class="wall"></div>' : ""}
+    ${items
+      .filter((g) => g.placement)
+      .map(
+        ({ id, placement: p, photo }) =>
+          `<span class="art" style="left:${p.x}%;top:${p.y}%;width:${p.size}%"><img loading="lazy" src="${photo || "/api/photos/" + id}" alt=""></span>`,
+      )
+      .join("")}
+  </div>`;
 }
 function explore() {
-  if (onDevice)
-    return (
-      head("구경하기", "다른 컬렉터의 전시를 둘러보세요.") +
-      marketTabs() +
-      connectPanel("explore")
-    );
-  const cover = (u) =>
-    u.id === "studio"
-      ? '<div class="room-cover studio"></div>'
-      : `<div class="stage room-preview ${u.theme}" aria-hidden="true">${u.pieces
-          .map(
-            ({ id, placement: p }) =>
-              `<span class="art" style="left:${p.x}%;top:${p.y}%;width:${p.size}%"><img loading="lazy" src="/api/photos/${id}" alt=""></span>`,
-          )
-          .join("")}</div>`;
+  const mine = s.user;
+  const rooms = demoSocial
+    ? neighbors.map(({ user, items }) => ({
+        ...user,
+        count: items.length,
+        pieces: items,
+      }))
+    : s.rooms.filter((u) => u.id !== mine?.id);
+  const ownCard = mine
+    ? `<section class="social-mine">
+ ${roomCover(mine, s.items, true)}
+ <div><small>${I(mine.public ? "globe" : "lock", 14)} ${sampling() ? "샘플 보관함" : mine.public ? "공개 중" : "나만 볼 수 있어요"}</small>
+ <h2>${esc(mine.roomName)}</h2>
+ <div class="room-actions">${btn("내 방 꾸미기", "decorate-mine", "btn primary small", "edit")}${ib("배경 꾸미기", "custom-room", "image")}</div></div></section>`
+    : "";
   return (
-    head(
-      "구경하기",
-      "다른 컬렉터의 방을 방문하고, 마음에 드는 굿즈를 발견해요.",
-    ) +
     marketTabs() +
-    `<div class="rooms-grid">${[...s.rooms, { ...demoUser, count: demoItems.length }].map((u) => `<a class="room-card" href="#visit/${u.id}">${cover(u)}<div><small>${esc(u.name)}</small><h2>${esc(u.roomName)}</h2><span>${I("box", 15)} 소장 굿즈 ${u.count}개 ${I("arrow", 17)}</span></div></a>`).join("")}</div>`
+    ownCard +
+    `<div class="community-filter"><strong>${demoSocial ? "샘플 전시룸" : "공개 전시룸"} <span>${rooms.length}</span></strong>
+ <button role="switch" aria-checked="${demoSocial}" data-act="demo-social">테스트 모드<i></i></button></div>
+ ${demoSocial || !onDevice ? "" : connectPanel("explore")}
+ <div class="rooms-grid">${rooms
+   .map(
+     (u) => `<a class="room-card" href="#visit/${u.id}">
+ ${roomCover(u, u.pieces)}
+ <div><small>${esc(u.name)}</small><h2>${esc(u.roomName)}</h2><span>${I("box", 15)} 소장 굿즈 ${u.count}개 ${I("right", 16)}</span></div></a>`,
+   )
+   .join("")}</div>
+ ${!rooms.length && !onDevice ? empty("room", "아직 공개된 전시룸이 없어요", "테스트 모드를 켜면 샘플 전시룸을 둘러볼 수 있어요.") : ""}`
   );
 }
+
 function requests() {
-  if (onDevice && !sampling())
-    return (
-      head("신청함", "구매와 교환 신청을 관리해요.") + connectPanel("requests")
-    );
+  if (onDevice && !sampling()) return connectPanel("requests");
   if (!s.user)
-    return (
-      head("신청함", "구매와 교환 신청을 관리해요.") +
-      empty(
-        "inbox",
-        "내 신청함 열기",
-        "로그인하면 주고받은 신청을 확인할 수 있어요.",
-        btn("로그인", "login", "btn primary"),
-      )
+    return empty(
+      "inbox",
+      "내 신청함 열기",
+      "로그인하면 주고받은 신청을 확인할 수 있어요.",
+      btn("로그인", "login", "btn primary"),
     );
   const received = s.inbox === "received",
     rs = s.requests.filter((r) => (r.owner === s.user.id) === received);
-  return (
-    head(
-      "신청함",
-      "구매·교환과 복권 신청을 확인해요.",
-      btn("도전 복권", "open-boards", "btn", "ticket"),
-    ) +
-    `<div class="tabs">${btn("받은 신청", "received", received ? "chip selected" : "chip")}${btn("보낸 신청", "sent", received ? "chip" : "chip selected")}</div>${
-      rs
-        .map((r) =>
-          r.kind === "draw"
-            ? drawRequest(r, received)
-            : `<article class="request panel"><div><span class="badge cat1">${r.kind === "sell" ? "구매" : "교환"} 신청</span> <span class="status">${statusNames[r.status]}</span></div><h3>${esc(r.goodsName)}</h3><small>${received ? "보낸 사람 " + esc(r.senderName) : "받는 사람 " + esc(r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small><p>${esc(r.message)}</p>${
-                r.status === "pending"
-                  ? `<div class="actions">${(received
-                      ? [
-                          ["수락", "accepted"],
-                          ["거절", "declined"],
-                        ]
-                      : [["신청 취소", "cancelled"]]
+  return `<div class="tabs inbox-tabs">${btn("받은 신청", "received", received ? "chip selected" : "chip")}${btn("보낸 신청", "sent", received ? "chip" : "chip selected")}${btn("도전 복권", "open-boards", "chip", "ticket")}</div>${
+    rs
+      .map((r) =>
+        r.kind === "draw"
+          ? drawRequest(r, received)
+          : `<article class="request panel"><div><span class="badge cat1">${r.kind === "sell" ? "구매" : "교환"} 신청</span> <span class="status">${statusNames[r.status]}</span></div><h3>${esc(r.goodsName)}</h3><small>${received ? "보낸 사람 " + esc(r.senderName) : "받는 사람 " + esc(r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small><p>${esc(r.message)}</p>${
+              r.status === "pending"
+                ? `<div class="actions">${(received
+                    ? [
+                        ["수락", "accepted"],
+                        ["거절", "declined"],
+                      ]
+                    : [["신청 취소", "cancelled"]]
+                  )
+                    .map(([t, v]) =>
+                      btn(
+                        t,
+                        "resolve",
+                        v === "accepted" ? "btn green small" : "btn small",
+                        "",
+                        `data-id="${r.id}" data-val="${v}"`,
+                      ),
                     )
-                      .map(([t, v]) =>
-                        btn(
-                          t,
-                          "resolve",
-                          v === "accepted" ? "btn green small" : "btn small",
-                          "",
-                          `data-id="${r.id}" data-val="${v}"`,
-                        ),
-                      )
-                      .join("")}</div>`
-                  : ""
-              }</article>`,
-        )
-        .join("") ||
-      empty(
-        "inbox",
-        received ? "아직 받은 신청이 없어요" : "아직 보낸 신청이 없어요",
-        received
-          ? "전시룸을 공개하고 굿즈의 거래 상태를 설정해 보세요."
-          : "공개 전시룸에서 구매·교환 가능한 굿즈를 찾아보세요.",
-        received
-          ? btn("전시룸 설정", "profile")
-          : btn("전시룸 둘러보기", "explore"),
+                    .join("")}</div>`
+                : ""
+            }</article>`,
       )
-    }`
-  );
+      .join("") ||
+    empty(
+      "inbox",
+      received ? "아직 받은 신청이 없어요" : "아직 보낸 신청이 없어요",
+      received
+        ? "전시룸을 공개하고 굿즈의 거래 상태를 설정해 보세요."
+        : "공개 전시룸에서 구매·교환 가능한 굿즈를 찾아보세요.",
+      received
+        ? btn("전시룸 설정", "profile")
+        : btn("전시룸 둘러보기", "explore"),
+    )
+  }`;
 }
 function render() {
   chrome();
@@ -1035,6 +1040,7 @@ function render() {
   $("#content").innerHTML = pages[s.page]();
   decorate();
   $("#content").setAttribute("aria-busy", "false");
+  $("#content").setAttribute("aria-label", label());
   document.title = label() + " · 오브제룸";
 }
 
@@ -1213,6 +1219,14 @@ async function action(a, el) {
     return;
   }
   switch (a) {
+    case "demo-social":
+      demoSocial = !demoSocial;
+      localStorage.setItem("goods-social-demo", demoSocial ? "on" : "off");
+      await route();
+      return;
+    case "decorate-mine":
+      go(s.items.length ? "room/edit" : "room");
+      return;
     case "open-boards":
       guestBoard = "";
       go("boards");
@@ -1226,7 +1240,11 @@ async function action(a, el) {
       history.replaceState(
         null,
         "",
-        s.page === "boards" && !sampling() ? "#boards" : "#home",
+        val === "room"
+          ? "#room/edit"
+          : s.page === "boards" && !sampling()
+            ? "#boards"
+            : "#home",
       );
       location.reload();
       return;
@@ -1754,7 +1772,6 @@ function boardPage() {
   const active = s.boards.find((b) => b.id === s.boardId);
   if (onDevice && !sampling())
     return (
-      head("구경하기", "") +
       marketTabs() +
       connectPanel("boards") +
       `<p class="hint">샘플 보관함에서 방장과 참여자 역할로 복권을 체험할 수 있어요.</p>${btn("샘플 보관함 열기", "switch-storage", "text-btn")}`
@@ -1769,17 +1786,11 @@ function boardPage() {
           btn("목록으로", "open-boards"),
         );
   return (
-    head(
-      "구경하기",
-      "마음에 드는 판을 찾아 한 장씩 뜯어 보세요.",
-      btn("복권 만들기", "board-new", "btn primary", "plus"),
-    ) +
     marketTabs() +
-    `<div class="draw-intro"><div>${I("ticket", 21)}<b>${sampling() ? "샘플 복권판" : "도전 복권"}</b></div>
- <p>한 번 승인받으면 한 장을 뽑을 수 있어요. 표시된 가격은 1회 기준이며 앱에서 결제되지 않아요.</p>
+    `<div class="draw-intro"><p>승인 한 번에 한 장씩 뽑을 수 있어요. 1회 가격은 안내용이며 앱에서 결제되지 않아요.</p>
  ${sampling() ? "<p>샘플에서는 직접 방장과 참여자를 번갈아 체험할 수 있어요.</p>" + btn("온라인 연결", "connect", "text-btn") : ""}
  </div>
- <div class="section-head"><h2>복권판 <b>${s.boards.length}</b></h2>${btn("새로고침", "board-refresh", "text-btn")}</div>
+ <div class="section-head"><h2>${sampling() ? "샘플 복권판" : "복권판"} <b>${s.boards.length}</b></h2><div class="board-buttons">${ib("새로고침", "board-refresh", "refresh")}${btn("복권 만들기", "board-new", "btn primary small", "plus")}</div></div>
  <div class="board-list">${s.boards
    .map((b) => {
      const left = b.prizes.filter((p) => !p.slot).length;
