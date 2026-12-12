@@ -1,0 +1,12 @@
+On-device foreground segmentation
+
+U²-Net (U2NETP) by Xuebin Qin, Zichen Zhang, Chenyang Huang, Masood Dehghan, Osmar R. Zaiane and Martin Jagersand.
+https://github.com/xuebinqin/U-2-Net
+Apache License 2.0 (U2Net-LICENSE.txt)
+ONNX distribution via rembg: https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+SHA-256 309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8
+
+ONNX Runtime Web 1.22.0, Microsoft Corporation (MIT)
+https://www.npmjs.com/package/onnxruntime-web/v/1.22.0
+Files from dist: ort.wasm.bundle.min.mjs (served as .js), ort-wasm-simd-threaded.mjs and ort-wasm-simd-threaded.wasm.
+See ONNX-LICENSE.txt and ThirdPartyNotices.txt.

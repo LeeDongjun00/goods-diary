@@ -149,7 +149,9 @@ public final class MainActivity extends Activity {
                     InputStream content = getAssets().open(file);
                     String extension = file.substring(file.lastIndexOf('.') + 1);
                     String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
-                    if (extension.equals("js")) type = "text/javascript";
+                    if (extension.equals("js") || extension.equals("mjs")) type = "text/javascript";
+                    if (extension.equals("wasm")) type = "application/wasm";
+                    if (extension.equals("onnx")) type = "application/octet-stream";
                     if (extension.equals("woff2")) type = "font/woff2";
                     return new WebResourceResponse(type, "UTF-8", content);
                 } catch (IOException ignored) {

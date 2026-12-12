@@ -75,7 +75,7 @@ function validatedDate(b) {
 }
 function items(owner, personal) {
   return all(
-    "SELECT g.id,g.name,g.category,g.series,g.price,g.date,g.mode,g.note,g.favorite,g.placement,b.board AS boardId,b.drawn FROM goods g LEFT JOIN board_goods b ON b.item=g.id WHERE g.owner=? ORDER BY g.date DESC,g.rowid DESC",
+    "SELECT g.id,g.name,g.category,g.series,g.price,g.date,g.mode,g.note,g.favorite,g.placement,substr(g.photo,1,4)=x'52494646' AS cutout,b.board AS boardId,b.drawn FROM goods g LEFT JOIN board_goods b ON b.item=g.id WHERE g.owner=? ORDER BY g.date DESC,g.rowid DESC",
     owner,
   ).map((g) => {
     const { id, name, category, series, mode } = g;
@@ -84,7 +84,7 @@ function items(owner, personal) {
       ...(g.boardId
         ? { boardId: g.boardId, drawn: !!g.drawn, mode: "keep" }
         : {}),
-      photo: "/api/photos/" + id,
+      photo: "/api/photos/" + id + (g.cutout ? "?cutout" : ""),
       favorite: personal && !!g.favorite,
       placement: JSON.parse(g.placement),
     };
@@ -147,16 +147,25 @@ function limit(ip) {
   attempts.set(ip, v);
   if (++v.n > 40) fail(429, "잠시 후 다시 시도해 주세요.");
 }
+function isWebp(buf) {
+  return (
+    buf.length > 20 &&
+    buf.toString("ascii", 0, 4) === "RIFF" &&
+    buf.readUInt32LE(4) + 8 === buf.length &&
+    buf.toString("ascii", 8, 12) === "WEBP" &&
+    ["VP8X", "VP8L", "VP8 "].includes(buf.toString("ascii", 12, 16))
+  );
+}
 function photo(data) {
-  if (typeof data !== "string" || !data.startsWith("data:image/jpeg;base64,"))
-    fail(400, "사진을 선택해 주세요.");
-  const buf = Buffer.from(data.slice(23), "base64");
-  if (
-    buf.length > 1100000 ||
-    buf[0] !== 255 ||
-    buf[1] !== 216 ||
-    buf[2] !== 255
-  )
+  const match =
+    typeof data === "string" && data.match(/^data:image\/(jpeg|webp);base64,/);
+  if (!match) fail(400, "사진을 선택해 주세요.");
+  const buf = Buffer.from(data.slice(match[0].length), "base64");
+  const valid =
+    match[1] === "webp"
+      ? isWebp(buf)
+      : buf[0] === 255 && buf[1] === 216 && buf[2] === 255;
+  if (!valid || buf.length > 1100000)
     fail(400, "지원하는 사진을 선택해 주세요.");
   return buf;
 }
@@ -262,7 +271,7 @@ async function api(req, res, url) {
   if (p === "/api/rooms" && m === "GET")
     return all(
       `SELECT u.id,u.name,u.roomName,u.theme,u.public,COUNT(g.id) AS count,
-          json_group_array(json_object('id',g.id,'placement',json(g.placement)))
+          json_group_array(json_object('id',g.id,'placement',json(g.placement),'cutout',substr(g.photo,1,4)=x'52494646'))
             FILTER (WHERE g.placement IS NOT NULL) AS pieces
         FROM users u LEFT JOIN goods g ON g.owner=u.id
         WHERE u.public=1 GROUP BY u.id ORDER BY u.rowid DESC`,
@@ -283,8 +292,11 @@ async function api(req, res, url) {
       u?.id || "",
     );
     if (!g) fail(404, "사진을 찾을 수 없습니다.");
-    res.writeHead(200, { "Content-Type": "image/jpeg" });
-    res.end(Buffer.from(g.photo));
+    const bytes = Buffer.from(g.photo);
+    res.writeHead(200, {
+      "Content-Type": isWebp(bytes) ? "image/webp" : "image/jpeg",
+    });
+    res.end(bytes);
     return;
   }
   if (p === "/api/boards" && m === "GET") return visibleBoards(u);
@@ -557,7 +569,10 @@ const mime = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".jpg": "image/jpeg",
+  ".mjs": "text/javascript; charset=utf-8",
   ".png": "image/png",
+  ".wasm": "application/wasm",
+  ".onnx": "application/octet-stream",
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
   ".ttf": "font/ttf",
@@ -567,7 +582,9 @@ const server = http.createServer(async (req, res) => {
   res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    req.url === "/cutout/worker.js"
+      ? "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'"
+      : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   );
   try {
     const url = new URL(req.url, "http://localhost");

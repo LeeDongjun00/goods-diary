@@ -1,3 +1,4 @@
+import { prepareCutout, readPhoto, setPhotoMode } from "./photo.js";
 import { neighbors } from "./neighbors.js";
 import { categories, accessLabels, demoUser, demoItems } from "./catalog.js";
 import { icon as I } from "./icons.js";
@@ -75,7 +76,6 @@ const s = {
 let nextAfterAuth = null,
   sequence = 0,
   timer,
-  photoDraft = null,
   publicItem = false;
 const me = () => s.user || demoUser;
 const activeItems = () => (s.page === "visit" ? s.visit?.items || [] : s.items);
@@ -935,8 +935,8 @@ function roomCover(user, items, own = false) {
     ${items
       .filter((g) => g.placement)
       .map(
-        ({ id, placement: p, photo }) =>
-          `<span class="art" style="left:${p.x}%;top:${p.y}%;width:${p.size}%"><img loading="lazy" src="${photo || "/api/photos/" + id}" alt=""></span>`,
+        ({ id, placement: p, photo, cutout }) =>
+          `<span class="art" style="left:${p.x}%;top:${p.y}%;width:${p.size}%"><img loading="lazy" src="${photo || "/api/photos/" + id + (cutout ? "?cutout" : "")}" alt=""></span>`,
       )
       .join("")}
   </div>`;
@@ -1081,55 +1081,23 @@ const today = () => {
     .slice(0, 10);
 };
 function goodsForm(g, category) {
-  photoDraft = null;
+  prepareCutout();
   const collecting = g?.kind === "expense";
   modal(
     (sampling() ? "샘플 · " : "") +
       (collecting ? "컬렉션 등록" : g ? "굿즈 수정" : "굿즈 등록"),
-    `<form id="goods-form" data-id="${collecting ? "" : g?.id || ""}" data-purchase="${collecting ? g.id : ""}">${collecting ? `<div class="entry-source"><span>${I("wallet", 16)} 구매 기록을 불러왔어요.</span>${btn("기록 수정", "edit-entry", "text-btn", "edit", `data-id="${g.id}"`)}</div>` : ""}<div class="photo-upload"><div id="photo-preview">${g?.photo ? `<img src="${g.photo}" alt="등록된 사진">` : I("camera", 35)}</div><div><b>굿즈 사진</b><small>앨범에서 고르거나 바로 촬영해요.</small><div class="actions">${btn("사진 선택", "upload", "btn small")}${btn("촬영", "capture", "btn small", "camera")}</div></div><input hidden type="file" id="file" accept="image/*"><input hidden type="file" id="camera" capture="environment" accept="image/*"></div>
+    `<form id="goods-form" data-id="${collecting ? "" : g?.id || ""}" data-purchase="${collecting ? g.id : ""}">${collecting ? `<div class="entry-source"><span>${I("wallet", 16)} 구매 기록을 불러왔어요.</span>${btn("기록 수정", "edit-entry", "text-btn", "edit", `data-id="${g.id}"`)}</div>` : ""}<div class="photo-upload ${g?.photo ? "has-picture" : ""}"><div id="photo-preview">${g?.photo ? `<img src="${g.photo}" alt="등록된 사진">` : I("camera", 35)}</div><div><b>굿즈 사진</b><small class="photo-status" aria-live="polite">${g?.photo ? "선택한 사진만 저장돼요." : "사진을 넣으면 자동으로 배경을 지워요."}</small><div class="actions">${btn("사진 선택", "upload", "btn small")}${btn("촬영", "capture", "btn small", "camera")}</div>
+ ${g?.photo ? btn("배경 지우기", "cut-existing", "text-btn", "spark") : ""}
+ <div class="photo-modes" role="group" aria-label="저장할 사진" hidden>
+ ${btn("배경 제거", "photo-mode", "chip", "", 'data-val="cutout"')}${btn("원본", "photo-mode", "chip", "", 'data-val="original"')}
+ </div></div><input hidden type="file" id="file" accept="image/*"><input hidden type="file" id="camera" capture="environment" accept="image/*"></div>
  <label>굿즈 이름<input name="name" value="${esc(g?.name)}" placeholder="예) 첫 팬미팅 한정 포토카드" required maxlength="80"></label><div class="form-cols"><label>카테고리${pick(
    "카테고리",
    categories.map((c) => [c, c]),
    g?.category || category || categories[0],
    'name="category"',
- )}</label><label>작품 · 그룹 · 멤버<input name="series" value="${esc(g?.series)}" maxlength="80" list="series-options" placeholder="선택 입력"><datalist id="series-options">${[...new Set(s.items.map((g) => g.series).filter(Boolean))].map((name) => `<option value="${esc(name)}"></option>`).join("")}</datalist></label></div><div class="form-cols"><label>구매일<input type="date" name="date" value="${g?.date || today()}" required></label><label>구매 가격 (원)<input type="number" inputmode="numeric" name="price" min="0" max="9999999999" step="1" value="${g?.price ?? ""}" required placeholder="0"></label></div>${onDevice ? '<input type="hidden" name="mode" value="keep">' : `<label>거래 상태${pick("거래 상태", Object.entries(accessLabels), g?.mode || "keep", 'name="mode"')}</label>`}<label>나만의 메모<textarea name="note" rows="2" maxlength="2000" placeholder="구매처나 기억하고 싶은 이야기를 적어 주세요.">${esc(g?.note)}</textarea></label><p class="form-error" role="alert"></p><button class="btn primary wide">${collecting ? "컬렉션에 등록" : g ? "수정 저장" : "굿즈 등록하기"}</button></form>`,
+ )}</label><label>작품 · 그룹 · 멤버<input name="series" value="${esc(g?.series)}" maxlength="80" list="series-options" placeholder="선택 입력"><datalist id="series-options">${[...new Set(s.items.map((g) => g.series).filter(Boolean))].map((name) => `<option value="${esc(name)}"></option>`).join("")}</datalist></label></div><div class="form-cols"><label>구매일<input type="date" name="date" value="${g?.date || today()}" required></label><label>구매 가격 (원)<input type="number" inputmode="numeric" name="price" min="0" max="9999999999" step="1" value="${g?.price ?? ""}" required placeholder="0"></label></div>${onDevice ? '<input type="hidden" name="mode" value="keep">' : `<label>거래 상태${pick("거래 상태", Object.entries(accessLabels), g?.mode || "keep", 'name="mode"')}</label>`}<label>나만의 메모<textarea name="note" rows="2" maxlength="2000" placeholder="구매처나 기억하고 싶은 이야기를 적어 주세요.">${esc(g?.note)}</textarea></label><p class="form-error" role="alert"></p><button type="submit" class="btn primary wide">${collecting ? "컬렉션에 등록" : g ? "수정 저장" : "굿즈 등록하기"}</button></form>`,
   );
-}
-async function readPhoto(file) {
-  if (!file) return;
-  const form = $("#goods-form");
-  if (!form) return;
-  const button = form.querySelector("button[type=submit],button:not([type])");
-  button.disabled = true;
-  form.querySelector(".form-error").textContent = "";
-  const src = URL.createObjectURL(file);
-  try {
-    const img = new Image();
-    img.src = src;
-    await img.decode();
-    const ratio = Math.min(1, 1200 / Math.max(img.width, img.height));
-    const c = document.createElement("canvas");
-    c.width = Math.max(1, Math.round(img.width * ratio));
-    c.height = Math.max(1, Math.round(img.height * ratio));
-    const ctx = c.getContext("2d");
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.drawImage(img, 0, 0, c.width, c.height);
-    const data = c.toDataURL("image/jpeg", 0.77);
-    if (data.length > 1450000)
-      throw new Error("사진 크기를 줄인 뒤 다시 시도해 주세요.");
-    if (form.isConnected) {
-      photoDraft = data;
-      $("#photo-preview").innerHTML =
-        `<img src="${data}" alt="선택한 굿즈 사진">`;
-    }
-  } catch {
-    form.querySelector(".form-error").textContent =
-      "사진을 읽을 수 없어요. JPG, PNG 또는 WebP로 다시 선택해 주세요.";
-  } finally {
-    URL.revokeObjectURL(src);
-    button.disabled = false;
-  }
 }
 function detail(id) {
   const g = activeItems().find((g) => g.id === id);
@@ -1386,6 +1354,11 @@ async function action(a, el) {
     case "edit":
       goodsForm(s.items.find((g) => g.id === id));
       return;
+    case "photo-mode":
+      setPhotoMode(el.closest("form"), val);
+      return;
+    case "cut-existing":
+      return readPhoto(el.closest("form"), $("#photo-preview img").src);
     case "upload":
       $("#file").click();
       return;
@@ -1578,7 +1551,11 @@ document.addEventListener("submit", async (e) => {
       await saveEntry(f, b, submit?.name === "next");
     } else if (f.id === "goods-form") {
       b.price = Number(b.price);
-      if (photoDraft) b.photo = photoDraft;
+      const photo = f.photoState;
+      if (photo?.busy)
+        throw new Error("사진을 처리하고 있어요. 잠시만 기다려 주세요.");
+      if (photo && (!photo.existing || photo.mode === "cutout"))
+        b.photo = photo[photo.mode];
       const id = f.dataset.id;
       if (f.dataset.purchase) b.purchaseId = f.dataset.purchase;
       if (!id && !b.photo) throw new Error("저장할 굿즈 사진을 선택해 주세요.");
@@ -1647,7 +1624,10 @@ document.addEventListener("change", (e) => {
     s[el.id] = el.value;
     render();
   }
-  if (el.id === "file" || el.id === "camera") readPhoto(el.files[0]);
+  if (el.id === "file" || el.id === "camera") {
+    readPhoto(el.form, el.files[0]);
+    el.value = "";
+  }
 });
 let drag = null,
   dragged = false;

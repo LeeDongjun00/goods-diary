@@ -3766,3 +3766,128 @@ dialog[open] {
     font-size: 12px;
   }
 }
+
+/* Goods photos */
+.photo-status {
+  max-width: 29em;
+}
+.photo-modes {
+  display: flex;
+  gap: 3px;
+  background: #fff;
+  border-radius: 12px;
+  padding: 3px;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+}
+.photo-modes[hidden],
+.photo-upload [hidden] {
+  display: none;
+}
+.photo-modes .chip {
+  flex: 1;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  min-height: 34px;
+  padding: 0 7px;
+  border-radius: 9px;
+}
+.photo-modes [aria-pressed="true"] {
+  color: white;
+  background: var(--accent);
+  font-weight: 700;
+}
+.photo-upload > div:nth-child(2) {
+  min-width: 0;
+  flex: 1;
+}
+.photo-upload .text-btn {
+  font-size: 13px;
+  min-height: 38px;
+  margin-top: 5px;
+  padding: 4px 0;
+}
+.photo-upload.has-picture #photo-preview {
+  width: 35%;
+  height: auto;
+  aspect-ratio: 1;
+  max-width: 150px;
+  overflow: hidden;
+}
+.photo-upload #photo-preview img {
+  object-fit: contain;
+}
+.photo-upload.transparent #photo-preview {
+  background: repeating-conic-gradient(#ede9f0 0% 25%, white 25% 50%) 50% / 16px
+    16px;
+}
+.photo-upload[aria-busy] #photo-preview {
+  position: relative;
+  overflow: hidden;
+}
+.photo-upload[aria-busy] #photo-preview::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    transparent 15%,
+    #ffffff75 50%,
+    var(--accent) 51%,
+    transparent 53%
+  );
+  animation: scan 1.3s ease-in-out infinite alternate;
+}
+.photo-upload[aria-busy] .actions {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.photo-upload[aria-busy] .photo-status {
+  color: var(--deep);
+}
+@keyframes scan {
+  from {
+    transform: translateY(-48%);
+  }
+  to {
+    transform: translateY(48%);
+  }
+}
+.art:has(img:is([src^="data:image/webp"], [src$="?cutout"], [src$=".png"])) {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  filter: drop-shadow(1px 4px 3px #40253838);
+}
+.art img:is([src^="data:image/webp"], [src$="?cutout"], [src$=".png"]) {
+  border-radius: 0;
+  object-fit: contain;
+}
+@media (max-width: 420px) {
+  .photo-upload {
+    gap: 10px;
+    padding: 10px;
+  }
+  .photo-upload .actions .btn {
+    font-size: 12px;
+    padding: 0 9px;
+    min-height: 36px;
+  }
+  .photo-modes .chip {
+    font-size: 12px;
+    padding: 0 5px;
+  }
+  .photo-upload small {
+    font-size: 12px;
+  }
+}
+@media (max-width: 355px) {
+  .photo-upload .actions .btn {
+    padding: 0 6px;
+  }
+  .photo-upload .actions .btn svg {
+    display: none;
+  }
+}

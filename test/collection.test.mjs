@@ -156,6 +156,35 @@ test("계정 간 공개 전시, 권한, 사진, 구매·교환 신청과 영구 
   assert.equal(pub.items[0].price, undefined);
   assert.equal((await call(photoPath)).status, 200);
   assert.equal((await call("rooms")).data[0].count, 1);
+  // Transparent 1x1 lossless WebP. Old JPEGs and new cutouts must share the same access checks.
+  const webp = "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
+  assert.equal(
+    (
+      await call(getId, a.cookie, "PUT", {
+        ...goods,
+        photo: "data:image/webp;base64," + webp,
+      })
+    ).status,
+    200,
+  );
+  const bytes = await fetch(base + "/api/" + photoPath + "?cutout");
+  assert.equal(bytes.headers.get("content-type"), "image/webp");
+  assert.equal(Buffer.from(await bytes.arrayBuffer()).toString("base64"), webp);
+  assert.equal(
+    (await call(room)).data.items[0].photo,
+    "/api/" + photoPath + "?cutout",
+  );
+  assert.equal((await call("rooms")).data[0].pieces[0].cutout, 1);
+  assert.equal(
+    (
+      await call(getId, a.cookie, "PUT", {
+        ...goods,
+        photo: "data:image/webp;base64,ZmFrZQ==",
+      })
+    ).status,
+    400,
+  );
+  assert.equal((await call(getId, a.cookie, "PUT", goods)).status, 200);
   for (const kind of ["sell", "trade"]) {
     const payload = { item: id, kind, message: "신청합니다." };
     assert.equal(
