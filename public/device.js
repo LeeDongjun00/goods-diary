@@ -166,10 +166,11 @@ const retroGoods = demoItems.flatMap((g, i) =>
     photo: g.photo,
   })),
 );
+const sampleDrawTitle = "도전 뽑기";
 function retroBoard() {
   const board = createBoard(
     initialProfile,
-    { title: "추억의 뽑기", price: 1000, items: retroGoods.map((g) => g.id) },
+    { title: sampleDrawTitle, price: 1000, items: retroGoods.map((g) => g.id) },
     retroGoods,
   );
   board.id = "retro";
@@ -197,7 +198,11 @@ async function sampleBoards(path, method, data) {
       const read = settings.get("boards");
       read.onsuccess = () => {
         const boards = read.result || [];
-        if (!boards.some((b) => b.id === "retro")) {
+        const sampleDraw = boards.find((b) => b.id === "retro");
+        if (sampleDraw && sampleDraw.title !== sampleDrawTitle) {
+          sampleDraw.title = sampleDrawTitle;
+          settings.put(boards, "boards");
+        } else if (!sampleDraw) {
           boards.unshift(retroBoard());
           settings.put(boards, "boards");
         }
@@ -225,7 +230,7 @@ async function sampleBoards(path, method, data) {
             boards.unshift(board);
           } else {
             board = boards.find((b) => b.id === path.slice(7));
-            if (!board) throw new Error("복권판을 찾을 수 없어요.");
+            if (!board) throw new Error("뽑기판을 찾을 수 없어요.");
             updateBoard(
               board,
               data.guest ? participant : initialProfile,

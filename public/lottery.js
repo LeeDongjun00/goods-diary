@@ -7,7 +7,7 @@ export function createBoard(user, data, available) {
   const { title, price, items } = data;
   requireValid(
     typeof title === "string" && title.trim() && title.length <= 48,
-    "복권 이름을 48자 이내로 입력해 주세요.",
+    "뽑기 이름을 48자 이내로 입력해 주세요.",
     400,
   );
   requireValid(
@@ -27,7 +27,7 @@ export function createBoard(user, data, available) {
     const g = available.find((item) => item.id === id);
     requireValid(
       g && !g.boardId,
-      "선택한 굿즈가 다른 거래나 복권에 사용 중이에요.",
+      "선택한 굿즈가 다른 거래나 뽑기에 사용 중이에요.",
     );
     return { id, name: g.name, slot: null };
   });
@@ -52,7 +52,7 @@ export function availableCount(board) {
 export function updateBoard(board, user, data, pick) {
   const { action, ticket, slot } = data;
   const owner = board.owner === user.id;
-  requireValid(!board.closed, "이미 마감된 복권이에요.");
+  requireValid(!board.closed, "이미 마감된 뽑기예요.");
   if (action === "close") {
     requireValid(owner, "방장만 마감할 수 있어요.", 403);
     requireValid(

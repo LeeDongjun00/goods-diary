@@ -16,8 +16,8 @@ android {
         applicationId 'com.leedongjun.mygoods'
         minSdk 26
         targetSdk 36
-        versionCode 8
-        versionName '0.4.3'
+        versionCode 10
+        versionName '0.4.5'
     }
 
     sourceSets.main.assets.srcDirs = ['../../public']

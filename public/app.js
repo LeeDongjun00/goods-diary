@@ -197,7 +197,7 @@ async function route() {
 }
 const label = () =>
   s.page === "boards"
-    ? "도전 복권"
+    ? "도전 뽑기"
     : navs.find((n) => n[0] === s.page)?.[2] || "공개 전시룸";
 
 const palettes = [
@@ -333,7 +333,7 @@ function tradeLabel(g) {
   return g.boardId
     ? g.drawn
       ? "당첨 완료"
-      : "도전 복권"
+      : "도전 뽑기"
     : accessLabels[g.mode];
 }
 function results() {
@@ -927,7 +927,7 @@ function connectPanel(page) {
     <a class="btn green" href="${onlineHome}#${page}">서버 연결하기 ${I("arrow", 16)}</a></div>`;
 }
 function marketTabs() {
-  return `<div class="market-tabs"><a href="#explore" ${s.page === "explore" ? 'aria-current="page"' : ""}>${I("room", 17)} 전시룸</a><a href="#boards" ${s.page === "boards" ? 'aria-current="page"' : ""}>${I("ticket", 18)} 도전 복권</a></div>`;
+  return `<div class="market-tabs"><a href="#explore" ${s.page === "explore" ? 'aria-current="page"' : ""}>${I("room", 17)} 전시룸</a><a href="#boards" ${s.page === "boards" ? 'aria-current="page"' : ""}>${I("ticket", 18)} 도전 뽑기</a></div>`;
 }
 function roomCover(user, items, own = false) {
   return `<div class="stage room-preview ${user.theme}" aria-hidden="true">
@@ -985,7 +985,7 @@ function requests() {
     );
   const received = s.inbox === "received",
     rs = s.requests.filter((r) => (r.owner === s.user.id) === received);
-  return `<div class="tabs inbox-tabs">${btn("받은 신청", "received", received ? "chip selected" : "chip")}${btn("보낸 신청", "sent", received ? "chip" : "chip selected")}${btn("도전 복권", "open-boards", "chip", "ticket")}</div>${
+  return `<div class="tabs inbox-tabs">${btn("받은 신청", "received", received ? "chip selected" : "chip")}${btn("보낸 신청", "sent", received ? "chip" : "chip selected")}${btn("도전 뽑기", "open-boards", "chip", "ticket")}</div>${
     rs
       .map((r) =>
         r.kind === "draw"
@@ -1108,7 +1108,7 @@ function detail(id) {
     "굿즈 상세",
     `<div class="detail-photo"><img src="${g.photo}" alt="${esc(g.name)}"></div><div class="detail-title"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span><h3>${esc(g.name)}</h3><p>${esc(g.series || "시리즈 미지정")}</p></div><dl class="detail-fields">${!publicItem ? `<dt>구매 가격</dt><dd>${money(g.price)}원</dd><dt>구매일</dt><dd>${dotted(g.date)}</dd>` : ""}<dt>거래 상태</dt><dd>${tradeLabel(g)}</dd></dl>${!publicItem && g.note ? `<h4>나만의 메모</h4><p class="note">${esc(g.note)}</p>` : ""}<div class="actions">${
       g.boardId
-        ? `<a class="btn primary" href="#boards/${g.boardId}">복권판 보기</a>`
+        ? `<a class="btn primary" href="#boards/${g.boardId}">뽑기판 보기</a>`
         : own
           ? btn("삭제", "delete", "btn danger", "", `data-id="${id}"`) +
             btn(
@@ -1736,9 +1736,9 @@ function drawRequest(r, received) {
           ]
         : [["신청 취소", "cancelled"]]
       : [];
-  return `<article class="request panel"><div><span class="badge cat1">도전 복권</span> <span class="status">${r.status === "accepted" ? "뽑기 가능" : statusNames[r.status]}</span></div>
+  return `<article class="request panel"><div><span class="badge cat1">도전 뽑기</span> <span class="status">${r.status === "accepted" ? "뽑기 가능" : statusNames[r.status]}</span></div>
  <h3>${esc(r.goodsName)}</h3><small>${esc(received ? r.senderName : r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small>
- <p>${esc(r.message)}</p><div class="actions"><a class="btn small" href="#boards/${r.board}">복권판 보기</a>
+ <p>${esc(r.message)}</p><div class="actions"><a class="btn small" href="#boards/${r.board}">뽑기판 보기</a>
  ${options.map(([name, status]) => ticketButton(name, status, r.board, r.id)).join("")}</div></article>`;
 }
 function ticketButton(label, status, id, ticket = "") {
@@ -1755,15 +1755,9 @@ function guestView(id) {
 }
 
 const paperStar = `<svg viewBox="0 0 64 64" aria-hidden="true">
-  <path fill="#ffdc40" stroke="#fff18d" stroke-width="2" stroke-linejoin="round" d="M32 3 41 21 61 24 46 39 50 59 32 49 14 59 18 39 3 24 23 21Z"/>
-  <g stroke="#593e29" stroke-linecap="round" stroke-width="3.1" fill="none"><path d="M25 29v3m14-3v3"/><path d="M28 37q4 5 8 0" stroke-width="2.4"/></g>
+  <path fill="#e6dcff" stroke="#e6dcff" stroke-width="2" stroke-linejoin="round" d="M32 3 41 21 61 24 46 39 50 59 32 49 14 59 18 39 3 24 23 21Z"/>
+  <g stroke="#725f7c" stroke-linecap="round" stroke-width="3.1" fill="none"><path d="M25 29v3m14-3v3"/><path d="M28 37q4 5 8 0" stroke-width="2.4"/></g>
 </svg>`;
-function paperTitle(title) {
-  const i = title.lastIndexOf(" ");
-  return i > 0
-    ? esc(title.slice(0, i)) + " <em>" + esc(title.slice(i + 1)) + "</em>"
-    : esc(title);
-}
 function prizeGroups(b) {
   const groups = new Map();
   for (const p of b.prizes) {
@@ -1778,22 +1772,22 @@ function boardPage() {
   if (onDevice && !sampling())
     return (
       marketTabs() +
-      `<button class="sample-board paper-board" data-act="switch-storage" data-val="retro"><span class="paper-title">${paperTitle("추억의 뽑기")}</span><span class="draw-sheet">${`<span class="ticket slip">${paperStar}</span>`.repeat(12)}</span><strong>샘플 보관함에서 뽑아보기 ${I("right", 18)}</strong></button>
-    <a class="btn wide online-board" href="${onlineHome}#boards">온라인 복권판 열기 ${I("arrow", 16)}</a>`
+      `<button class="sample-board paper-board" data-act="switch-storage" data-val="retro"><span class="paper-title">도전 뽑기</span><span class="draw-sheet">${`<span class="ticket slip">${paperStar}</span>`.repeat(12)}</span><strong>샘플 보관함에서 뽑아보기 ${I("right", 18)}</strong></button>
+    <a class="btn wide online-board" href="${onlineHome}#boards">온라인 뽑기판 열기 ${I("arrow", 16)}</a>`
     );
   if (s.boardId)
     return active
       ? boardDetail(active)
       : empty(
           "ticket",
-          "복권판을 볼 수 없어요",
+          "뽑기판을 볼 수 없어요",
           "목록에서 공개된 판을 확인해 주세요.",
           btn("목록으로", "open-boards"),
         );
   return (
     marketTabs() +
     `
- <div class="board-buttons">${sampling() ? btn("온라인 연결", "connect", "text-btn") : ""}${ib("새로고침", "board-refresh", "refresh")}${btn("복권 만들기", "board-new", "btn primary small", "plus")}</div>
+ <div class="board-buttons">${sampling() ? btn("온라인 연결", "connect", "text-btn") : ""}${ib("새로고침", "board-refresh", "refresh")}${btn("뽑기 만들기", "board-new", "btn primary small", "plus")}</div>
  <div class="board-list">${s.boards
    .map((b) => {
      const left = b.prizes.filter((p) => !p.slot).length;
@@ -1805,7 +1799,7 @@ function boardPage() {
      const state = b.closed
        ? "마감"
        : own
-         ? "내 복권판"
+         ? "내 뽑기판"
          : mine.some((t) => t.status === "accepted")
            ? "뽑기 가능"
            : mine.some((t) => t.status === "pending")
@@ -1827,7 +1821,7 @@ function boardPage() {
    })
    .join(
      "",
-   )}</div>${s.boards.length ? "" : empty("ticket", "열린 복권판이 없어요", "소장한 굿즈로 첫 복권판을 만들어 보세요.")}`
+   )}</div>${s.boards.length ? "" : empty("ticket", "열린 뽑기판이 없어요", "소장한 굿즈로 첫 뽑기판을 만들어 보세요.")}`
   );
 }
 
@@ -1849,9 +1843,9 @@ function boardDetail(b) {
     ? "마감"
     : own
       ? `<div class="host-queue">${pending.map((t) => `<div><strong>${esc(t.senderName)}</strong>${ticketButton("거절", "declined", b.id, t.id)}${b.available ? ticketButton("승인", "accepted", b.id, t.id) : "예약 완료"}</div>`).join("")}
-    ${waiting ? `승인된 표 ${waiting}장` : ticketButton("복권 마감", "close", b.id)}</div>`
+    ${waiting ? `승인된 표 ${waiting}장` : ticketButton("뽑기 마감", "close", b.id)}</div>`
       : active
-        ? `<strong>${ready ? "별을 하나 골라 주세요" : "승인 대기 중"}</strong>${ticketButton("신청 취소", "cancelled", b.id, active.id)}`
+        ? `<strong>${ready ? "한 장 골라 주세요" : "승인 대기 중"}</strong>${ticketButton("신청 취소", "cancelled", b.id, active.id)}`
         : b.available
           ? btn(
               "한 장 신청하기",
@@ -1862,16 +1856,16 @@ function boardDetail(b) {
             )
           : "예약 완료";
   return `<section class="draw-detail">
-    <div class="draw-tools">${ib("복권판 목록", "open-boards", "right")}<strong>1회 ${money(b.price)}원</strong>
+    <div class="draw-tools">${ib("뽑기판 목록", "open-boards", "right")}<strong>1회 ${money(b.price)}원</strong>
     ${sampling() ? btn(guest ? "방장으로 보기" : "참여자로 보기", "board-role", "btn small", "", `data-id="${b.id}"`) : `<span>${esc(b.ownerName)}</span>`}${ib("새로고침", "board-refresh", "refresh")}</div>
     <div class="draw-layout"><div>
     <div class="paper-board">
-    <div class="paper-head"><h1 class="paper-title ${b.title.length > 13 ? "long" : ""}">${paperTitle(b.title)}</h1><strong aria-label="총 ${n}장 중 ${n - drawn.size}장 남음">${n - drawn.size} / ${n}장</strong></div>
+    <div class="paper-head"><h1 class="paper-title ${b.title.length > 13 ? "long" : ""}">${esc(b.title)}</h1><strong aria-label="총 ${n}장 중 ${n - drawn.size}장 남음">${n - drawn.size} / ${n}장</strong></div>
     <div class="draw-sheet" ${cols < 6 ? `style="--cols:${cols}"` : ""}>${b.prizes
       .map((_, i) => {
         const slot = i + 1,
           p = drawn.get(slot);
-        return `<button type="button" class="ticket ${p ? "torn" : "slip"}" data-act="board-pick" data-id="${b.id}" data-val="${slot}" data-ticket="${active?.id || ""}" ${ready && !p ? "" : "disabled"} aria-label="${slot}번 ${p ? esc(p.name) + " 당첨 완료" : "복권"}">${p ? `<img src="${p.photo}" alt="">` : paperStar}</button>`;
+        return `<button type="button" class="ticket ${p ? "torn" : "slip"}" data-act="board-pick" data-id="${b.id}" data-val="${slot}" data-ticket="${active?.id || ""}" ${ready && !p ? "" : "disabled"} aria-label="${slot}번 ${p ? esc(p.name) + " 당첨 완료" : "뽑기 쪽지"}">${p ? `<img src="${p.photo}" alt="">` : paperStar}</button>`;
       })
       .join("")}</div></div>
     <div class="draw-controls">${controls}</div>
@@ -1901,7 +1895,7 @@ function newBoard() {
   if (!sampling() && !s.user.public)
     return modal(
       "전시룸 공개가 필요해요",
-      '<p class="form-intro">다른 사람이 복권판과 굿즈를 볼 수 있도록 전시룸을 먼저 공개해 주세요.</p>' +
+      '<p class="form-intro">다른 사람이 뽑기판과 굿즈를 볼 수 있도록 전시룸을 먼저 공개해 주세요.</p>' +
         btn("전시룸 설정", "profile", "btn primary wide"),
     );
   const blocked = new Set(
@@ -1911,15 +1905,15 @@ function newBoard() {
   );
   const pool = s.items.filter((g) => !g.boardId && !blocked.has(g.id));
   modal(
-    "도전 복권 만들기",
+    "도전 뽑기 만들기",
     `<form id="board-form">
- <label>복권 이름<input name="title" maxlength="48" required placeholder="예) 겨울 팝업 랜덤 키링"></label>
+ <label>뽑기 이름<input name="title" maxlength="48" required placeholder="예) 겨울 팝업 랜덤 키링"></label>
  <label>1회 가격 (원)<input name="price" inputmode="numeric" type="number" min="0" max="99999999" required placeholder="예) 3500"></label>
  <div><b>경품 선택 <output>0개</output></b><p class="hint">2~60개 선택 · 굿즈 한 개당 한 장</p></div>
  <div class="prize-choices">${pool.map((g) => `<label><input type="checkbox" name="items" value="${g.id}"><img src="${g.photo}" alt=""><span>${esc(g.name)}</span></label>`).join("")}</div>
  ${pool.length < 2 ? '<p class="hint">선택 가능한 굿즈가 부족해요. 컬렉션에 굿즈를 먼저 등록해 주세요.</p>' : ""}
  <p class="hint">${sampling() ? "샘플에서만 체험해요." : "가격은 안내용이며 앱에서 결제되지 않아요."} 경품은 다른 거래에 사용할 수 없어요. 마감하면 뽑히지 않은 굿즈만 다시 사용할 수 있어요.</p>
- <p class="form-error" role="alert"></p><button type="submit" class="btn primary wide" disabled>복권판 열기</button></form>`,
+ <p class="form-error" role="alert"></p><button type="submit" class="btn primary wide" disabled>뽑기판 열기</button></form>`,
   );
   const f = $("#board-form");
   f.onchange = () => {
@@ -1968,7 +1962,7 @@ async function boardAction(a, el) {
         declined: ["신청을 거절할까요?", "신청자는 다시 신청할 수 있어요."],
         cancelled: ["신청을 취소할까요?", "예약된 표가 있다면 반납돼요."],
         close: [
-          "이 복권판을 마감할까요?",
+          "이 뽑기판을 마감할까요?",
           "대기 중인 신청이 종료되고 미추첨 굿즈가 해제돼요. 다시 열 수 없어요.",
         ],
       };
@@ -1983,7 +1977,7 @@ async function boardAction(a, el) {
     case "board-pick":
       return modal(
         "이 별을 뜯을까요?",
-        `<div class="win"><div class="picked slip">${paperStar}</div>${btn("한 장 뜯기", "board-run", "btn primary wide", "", `data-id="${id}" data-val="draw:${ticket}:${val}"`)}</div>`,
+        `<div class="win"><div class="picked slip">${paperStar}</div>${btn("뜯어보기", "board-run", "btn primary wide", "", `data-id="${id}" data-val="draw:${ticket}:${val}"`)}</div>`,
       );
     case "board-run": {
       const [action, key, slot] = val.split(":");
@@ -2019,7 +2013,7 @@ async function boardAction(a, el) {
             apply: "방장에게 신청을 보냈어요.",
             declined: "신청을 거절했어요.",
             cancelled: "신청을 취소했어요.",
-            close: "복권판을 마감했어요.",
+            close: "뽑기판을 마감했어요.",
           }[action],
         );
     }

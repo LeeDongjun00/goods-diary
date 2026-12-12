@@ -306,7 +306,7 @@ async function api(req, res, url) {
     let board;
     transaction(() => {
       if (!one("SELECT 1 FROM users WHERE id=? AND public=1", u.id))
-        fail(403, "전시룸을 공개한 뒤 복권을 열어 주세요.");
+        fail(403, "전시룸을 공개한 뒤 뽑기를 열어 주세요.");
       const available = all(
         `SELECT id,name FROM goods g WHERE owner=?
         AND NOT EXISTS (SELECT 1 FROM board_goods WHERE item=g.id)
@@ -339,7 +339,7 @@ async function api(req, res, url) {
         boardId,
         u.id,
       );
-      if (!row) fail(404, "공개된 복권판을 찾을 수 없어요.");
+      if (!row) fail(404, "공개된 뽑기판을 찾을 수 없어요.");
       const board = JSON.parse(row.details);
       updateBoard(board, u, b, randomInt);
       if (b.action === "draw") {
@@ -455,7 +455,7 @@ async function api(req, res, url) {
     if (id && !one("SELECT id FROM goods WHERE id=? AND owner=?", id, u.id))
       fail(404, "굿즈를 찾을 수 없습니다.");
     if (m === "DELETE") {
-      if (locked(id)) fail(409, "복권 경품으로 등록된 굿즈예요.");
+      if (locked(id)) fail(409, "뽑기 경품으로 등록된 굿즈예요.");
       run("DELETE FROM goods WHERE id=?", id);
       return {};
     }
@@ -466,7 +466,7 @@ async function api(req, res, url) {
       run("UPDATE goods SET favorite=? WHERE id=?", +b.favorite, id);
       return {};
     }
-    if (id && locked(id)) fail(409, "복권 경품은 수정할 수 없어요.");
+    if (id && locked(id)) fail(409, "뽑기 경품은 수정할 수 없어요.");
     const date = validatedDate(b);
     const vals = [
       str(b.name, 80, true),
