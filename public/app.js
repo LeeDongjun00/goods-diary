@@ -1208,11 +1208,13 @@ async function action(a, el) {
       history.replaceState(
         null,
         "",
-        val === "room"
-          ? "#room/edit"
-          : s.page === "boards" && !sampling()
-            ? "#boards"
-            : "#home",
+        val === "retro" && !sampling()
+          ? "#boards/retro"
+          : val === "room"
+            ? "#room/edit"
+            : s.page === "boards" && !sampling()
+              ? "#boards"
+              : "#home",
       );
       location.reload();
       return;
@@ -1748,13 +1750,36 @@ function ticketButton(label, status, id, ticket = "") {
     `data-id="${id}" data-val="${status}" data-ticket="${ticket}"`,
   );
 }
+function guestView(id) {
+  return sampling() && (guestBoard ? guestBoard === id : id === "retro");
+}
+
+const paperStar = `<svg viewBox="0 0 64 64" aria-hidden="true">
+  <path fill="#ffdc40" stroke="#fff18d" stroke-width="2" stroke-linejoin="round" d="M32 3 41 21 61 24 46 39 50 59 32 49 14 59 18 39 3 24 23 21Z"/>
+  <g stroke="#593e29" stroke-linecap="round" stroke-width="3.1" fill="none"><path d="M25 29v3m14-3v3"/><path d="M28 37q4 5 8 0" stroke-width="2.4"/></g>
+</svg>`;
+function paperTitle(title) {
+  const i = title.lastIndexOf(" ");
+  return i > 0
+    ? esc(title.slice(0, i)) + " <em>" + esc(title.slice(i + 1)) + "</em>"
+    : esc(title);
+}
+function prizeGroups(b) {
+  const groups = new Map();
+  for (const p of b.prizes) {
+    const key = sampling() && b.id === "retro" ? p.name : p.id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p);
+  }
+  return [...groups.values()];
+}
 function boardPage() {
   const active = s.boards.find((b) => b.id === s.boardId);
   if (onDevice && !sampling())
     return (
       marketTabs() +
-      connectPanel("boards") +
-      `<p class="hint">샘플 보관함에서 방장과 참여자 역할로 복권을 체험할 수 있어요.</p>${btn("샘플 보관함 열기", "switch-storage", "text-btn")}`
+      `<button class="sample-board paper-board" data-act="switch-storage" data-val="retro"><span class="paper-title">${paperTitle("추억의 뽑기")}</span><span class="draw-sheet">${`<span class="ticket slip">${paperStar}</span>`.repeat(12)}</span><strong>샘플 보관함에서 뽑아보기 ${I("right", 18)}</strong></button>
+    <a class="btn wide online-board" href="${onlineHome}#boards">온라인 복권판 열기 ${I("arrow", 16)}</a>`
     );
   if (s.boardId)
     return active
@@ -1767,109 +1792,110 @@ function boardPage() {
         );
   return (
     marketTabs() +
-    `<div class="draw-intro"><p>승인 한 번에 한 장씩 뽑을 수 있어요. 1회 가격은 안내용이며 앱에서 결제되지 않아요.</p>
- ${sampling() ? "<p>샘플에서는 직접 방장과 참여자를 번갈아 체험할 수 있어요.</p>" + btn("온라인 연결", "connect", "text-btn") : ""}
- </div>
- <div class="section-head"><h2>${sampling() ? "샘플 복권판" : "복권판"} <b>${s.boards.length}</b></h2><div class="board-buttons">${ib("새로고침", "board-refresh", "refresh")}${btn("복권 만들기", "board-new", "btn primary small", "plus")}</div></div>
+    `
+ <div class="board-buttons">${sampling() ? btn("온라인 연결", "connect", "text-btn") : ""}${ib("새로고침", "board-refresh", "refresh")}${btn("복권 만들기", "board-new", "btn primary small", "plus")}</div>
  <div class="board-list">${s.boards
    .map((b) => {
      const left = b.prizes.filter((p) => !p.slot).length;
-     const own = b.owner === s.user?.id;
+     const guest = guestView(b.id);
+     const own = !guest && b.owner === s.user?.id;
+     const mine = b.tickets.filter(
+       (t) => t.sender === (guest ? "guest" : s.user?.id),
+     );
      const state = b.closed
        ? "마감"
        : own
-         ? "내가 만든 판"
-         : b.tickets.some((t) => t.status === "accepted")
+         ? "내 복권판"
+         : mine.some((t) => t.status === "accepted")
            ? "뽑기 가능"
-           : b.tickets.some((t) => t.status === "pending")
+           : mine.some((t) => t.status === "pending")
              ? "승인 대기"
              : !b.available
                ? "예약 완료"
                : "참여 가능";
-     return `<a href="#boards/${b.id}" class="board-card panel"><div class="ticket-caption"><span>${esc(b.ownerName)}</span><b>${state}</b></div>
- <h3>${esc(b.title)}</h3>
- <div class="prize-strip">${b.prizes
-   .slice(0, 5)
-   .map(
-     (p) =>
-       `<div class="${p.slot ? "won" : ""}"><img loading="lazy" src="${p.photo}" alt="${esc(p.name)}">${p.slot ? "<span>당첨</span>" : ""}</div>`,
-   )
-   .join("")}</div>
- <div class="ticket-caption"><strong>1회 ${money(b.price)}원</strong><span>남은 굿즈 ${left} / ${b.prizes.length} ${I("right", 14)}</span></div></a>`;
+     return `<a href="#boards/${b.id}" class="board-card panel">
+    <div class="ticket-caption"><span>${esc(b.ownerName)}</span><b>${state}</b></div>
+    <h3><i class="slip">${paperStar}</i>${esc(b.title)}</h3>
+    <div class="prize-strip">${prizeGroups(b)
+      .slice(0, 5)
+      .map(
+        (group) =>
+          `<img class="${group.every((p) => p.slot) ? "claimed" : ""}" loading="lazy" src="${group[0].photo}" alt="${esc(group[0].name)}">`,
+      )
+      .join("")}</div>
+    <div class="ticket-caption"><strong>1회 ${money(b.price)}원</strong><span>${left} / ${b.prizes.length}장 ${I("right", 16)}</span></div></a>`;
    })
    .join(
      "",
-   )}</div>${s.boards.length ? "" : empty("ticket", "열린 복권판이 없어요", "소장한 굿즈를 골라 첫 복권판을 만들어 보세요.", btn("복권 만들기", "board-new"))}`
+   )}</div>${s.boards.length ? "" : empty("ticket", "열린 복권판이 없어요", "소장한 굿즈로 첫 복권판을 만들어 보세요.")}`
   );
 }
+
 function boardDetail(b) {
-  const guest = sampling() && guestBoard === b.id;
+  const guest = guestView(b.id);
   const own = !guest && b.owner === s.user?.id;
   const meId = guest ? "guest" : s.user?.id;
-  const mine = b.tickets.filter((t) => t.sender === meId);
-  const active = mine.find((t) => ["pending", "accepted"].includes(t.status));
+  const active = b.tickets.find(
+    (t) => t.sender === meId && ["pending", "accepted"].includes(t.status),
+  );
   const ready = active?.status === "accepted" && !b.closed;
   const pending = b.tickets.filter((t) => t.status === "pending");
-  const left = b.prizes.filter((p) => !p.slot).length;
   const waiting = b.tickets.filter((t) => t.status === "accepted").length;
-  const action = b.closed
+  const drawn = new Map(b.prizes.filter((p) => p.slot).map((p) => [p.slot, p]));
+  const n = b.prizes.length;
+  const cols =
+    n <= 3 ? n : n === 4 ? 2 : n <= 9 ? 3 : n <= 16 ? 4 : n <= 25 ? 5 : 6;
+  const controls = b.closed
     ? "마감"
     : own
-      ? "방장"
-      : ready
-        ? "한 장을 골라 뜯어 보세요"
-        : active
-          ? "승인 대기 중"
-          : !b.available
-            ? "남은 칸 예약 완료"
-            : "참여 가능";
-  return `<div class="draw-tools">${btn("복권판 목록", "open-boards", "text-btn", "list")}${btn("새로고침", "board-refresh", "text-btn")}</div>
- <section class="draw-detail">
- ${sampling() ? `<div class="draw-tools sampling"><b>샘플 · ${guest ? "참여자 모모" : "방장"}</b>${btn(guest ? "방장으로 보기" : "참여자로 보기", "board-role", "btn small", "user", `data-id="${b.id}"`)}</div>` : ""}
- <div class="ticket-caption"><span>${esc(b.ownerName)} · 도전 복권</span><b>${action}</b></div>
- <h1>${esc(b.title)}</h1>
- <p class="draw-price">1회 <strong>${money(b.price)}원</strong> · 총 ${b.prizes.length}장 · 남은 ${left}장 · 예약 ${waiting}장</p>
- <div class="draw-layout"><div>
- <div class="draw-sheet">${b.prizes
-   .map((_, index) => {
-     const slot = index + 1,
-       prize = b.prizes.find((p) => p.slot === slot);
-     return `<button type="button" class="ticket ${prize ? "torn" : ""}" data-act="board-pick" data-id="${b.id}" data-val="${slot}" data-ticket="${active?.id || ""}" ${ready && !prize ? "" : "disabled"} aria-label="${slot}번 ${prize ? "당첨 완료" : "복권"}">${prize ? `<img src="${prize.photo}" alt=""><small>${slot}번 완료</small>` : `<b>${String(slot).padStart(2, "0")}</b>${I("spark", 13)}`}</button>`;
-   })
-   .join("")}</div>
- <p class="hint">한 장당 굿즈 하나가 무작위로 정해져요. 앱에서 결제되거나 자동 배송되지 않아요.</p>
- ${
-   b.closed
-     ? ""
-     : own
-       ? `<div class="host-queue"><h3>참여 신청 ${pending.length}건</h3>${pending.map((t) => `<div><strong>${esc(t.senderName)}</strong>${ticketButton("거절", "declined", b.id, t.id)}${b.available ? ticketButton("승인", "accepted", b.id, t.id) : "예약 완료"}</div>`).join("")}
- ${waiting ? '<p class="hint">승인된 표가 모두 사용되거나 취소되면 마감할 수 있어요.</p>' : ticketButton("복권 마감", "close", b.id)}</div>`
-       : active
-         ? `<div class="draw-tools"><b>${ready ? "뽑기 가능 · 1장" : "방장의 승인을 기다리고 있어요"}</b>${ticketButton("신청 취소", "cancelled", b.id, active.id)}</div>`
-         : b.available
-           ? btn(
-               "한 장 신청하기",
-               "board-apply",
-               "btn primary wide",
-               "ticket",
-               `data-id="${b.id}"`,
-             )
-           : ""
- }
- </div><section><h3>경품 목록</h3>
- <div class="prize-list">${b.prizes
-   .map((p) => {
-     const t = p.slot && b.tickets.find((t) => t.slot === p.slot);
-     const winner =
-       t && own
-         ? esc(t.senderName) + " · "
-         : t && t.sender === meId
-           ? "내 당첨 · "
-           : "";
-     return `<div class="${p.slot ? "claimed" : ""}"><img src="${p.photo}" alt=""><span>${esc(p.name)}<small>${p.slot ? winner + p.slot + "번 당첨 완료" : b.closed ? "미추첨" : "남아 있어요"}</small></span>${p.slot ? I("check", 20) : ""}</div>`;
-   })
-   .join("")}</div></section></div></section>`;
+      ? `<div class="host-queue">${pending.map((t) => `<div><strong>${esc(t.senderName)}</strong>${ticketButton("거절", "declined", b.id, t.id)}${b.available ? ticketButton("승인", "accepted", b.id, t.id) : "예약 완료"}</div>`).join("")}
+    ${waiting ? `승인된 표 ${waiting}장` : ticketButton("복권 마감", "close", b.id)}</div>`
+      : active
+        ? `<strong>${ready ? "별을 하나 골라 주세요" : "승인 대기 중"}</strong>${ticketButton("신청 취소", "cancelled", b.id, active.id)}`
+        : b.available
+          ? btn(
+              "한 장 신청하기",
+              "board-apply",
+              "btn primary wide",
+              "ticket",
+              `data-id="${b.id}"`,
+            )
+          : "예약 완료";
+  return `<section class="draw-detail">
+    <div class="draw-tools">${ib("복권판 목록", "open-boards", "right")}<strong>1회 ${money(b.price)}원</strong>
+    ${sampling() ? btn(guest ? "방장으로 보기" : "참여자로 보기", "board-role", "btn small", "", `data-id="${b.id}"`) : `<span>${esc(b.ownerName)}</span>`}${ib("새로고침", "board-refresh", "refresh")}</div>
+    <div class="draw-layout"><div>
+    <div class="paper-board">
+    <div class="paper-head"><h1 class="paper-title ${b.title.length > 13 ? "long" : ""}">${paperTitle(b.title)}</h1><strong aria-label="총 ${n}장 중 ${n - drawn.size}장 남음">${n - drawn.size} / ${n}장</strong></div>
+    <div class="draw-sheet" ${cols < 6 ? `style="--cols:${cols}"` : ""}>${b.prizes
+      .map((_, i) => {
+        const slot = i + 1,
+          p = drawn.get(slot);
+        return `<button type="button" class="ticket ${p ? "torn" : "slip"}" data-act="board-pick" data-id="${b.id}" data-val="${slot}" data-ticket="${active?.id || ""}" ${ready && !p ? "" : "disabled"} aria-label="${slot}번 ${p ? esc(p.name) + " 당첨 완료" : "복권"}">${p ? `<img src="${p.photo}" alt="">` : paperStar}</button>`;
+      })
+      .join("")}</div></div>
+    <div class="draw-controls">${controls}</div>
+    </div><section class="prizes"><h2>경품</h2><div class="prize-list">${prizeGroups(
+      b,
+    )
+      .map((group) => {
+        const p = group[0],
+          left = group.filter((g) => !g.slot).length;
+        const wins = b.tickets.filter(
+          (t) => t.slot && group.includes(drawn.get(t.slot)),
+        );
+        const mine = wins.some((t) => t.sender === meId);
+        const status =
+          group.length > 1
+            ? left + " / " + group.length
+            : !left && own && wins.length
+              ? esc(wins[0].senderName) + " 당첨"
+              : "";
+        return `<div class="${left ? "" : "claimed"}"><img src="${p.photo}" loading="lazy" alt=""><span>${esc(p.name)}</span>${mine ? "<b>내 당첨</b>" : ""}${status ? `<strong>${status}</strong>` : ""}${!left && !mine && !status ? "<b>당첨</b>" : ""}</div>`;
+      })
+      .join("")}</div></section></div></section>`;
 }
+
 function newBoard() {
   if (!s.user) return authNeeded(newBoard);
   if (!sampling() && !s.user.public)
@@ -1889,7 +1915,7 @@ function newBoard() {
     `<form id="board-form">
  <label>복권 이름<input name="title" maxlength="48" required placeholder="예) 겨울 팝업 랜덤 키링"></label>
  <label>1회 가격 (원)<input name="price" inputmode="numeric" type="number" min="0" max="99999999" required placeholder="예) 3500"></label>
- <div><b>경품 선택 <output>0개</output></b><p class="hint">거래 중인 굿즈를 제외하고 2~60개를 골라 주세요. 굿즈 하나당 한 장씩 만들어져요.</p></div>
+ <div><b>경품 선택 <output>0개</output></b><p class="hint">2~60개 선택 · 굿즈 한 개당 한 장</p></div>
  <div class="prize-choices">${pool.map((g) => `<label><input type="checkbox" name="items" value="${g.id}"><img src="${g.photo}" alt=""><span>${esc(g.name)}</span></label>`).join("")}</div>
  ${pool.length < 2 ? '<p class="hint">선택 가능한 굿즈가 부족해요. 컬렉션에 굿즈를 먼저 등록해 주세요.</p>' : ""}
  <p class="hint">${sampling() ? "샘플에서만 체험해요." : "가격은 안내용이며 앱에서 결제되지 않아요."} 경품은 다른 거래에 사용할 수 없어요. 마감하면 뽑히지 않은 굿즈만 다시 사용할 수 있어요.</p>
@@ -1920,7 +1946,7 @@ async function boardAction(a, el) {
     case "board-refresh":
       return route();
     case "board-role":
-      guestBoard = guestBoard === id ? "" : id;
+      guestBoard = guestView(id) ? "host" : id;
       render();
       return;
     case "board-apply":
@@ -1955,17 +1981,13 @@ async function boardAction(a, el) {
       );
     }
     case "board-pick":
-      return confirmAction(
-        val + "번을 뜯을까요?",
-        "승인된 한 장을 사용합니다. 뜯은 뒤에는 되돌릴 수 없어요.",
-        "board-run",
-        id,
-        "draw:" + ticket + ":" + val,
-        "한 장 뜯기",
+      return modal(
+        "이 별을 뜯을까요?",
+        `<div class="win"><div class="picked slip">${paperStar}</div>${btn("한 장 뜯기", "board-run", "btn primary wide", "", `data-id="${id}" data-val="draw:${ticket}:${val}"`)}</div>`,
       );
     case "board-run": {
       const [action, key, slot] = val.split(":");
-      const guest = sampling() && guestBoard === id && s.page === "boards";
+      const guest = guestView(id) && s.page === "boards";
       try {
         await api("boards/" + id, "PATCH", {
           action,
@@ -1987,8 +2009,8 @@ async function boardAction(a, el) {
           ?.prizes.find((p) => p.slot === Number(slot));
         if (prize)
           modal(
-            slot + "번 당첨",
-            `<section class="win"><div class="reveal"><img src="${prize.photo}" alt=""><div aria-hidden="true">${I("ticket", 36)}${slot}번</div></div><h3>${esc(prize.name)}</h3><p>신청함에서도 당첨 결과를 볼 수 있어요.</p>${btn("확인", "close", "btn primary wide")}</section>`,
+            "당첨!",
+            `<section class="win"><div class="reveal"><img src="${prize.photo}" alt=""><div class="slip" aria-hidden="true">${paperStar}</div></div><h3>${esc(prize.name)}</h3>${btn("확인", "close", "btn primary wide")}</section>`,
           );
       } else
         toast(

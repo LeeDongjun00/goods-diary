@@ -158,16 +158,49 @@ async function transaction(name, mode, fn) {
 }
 
 const participant = { id: "guest", name: "모모" };
+// These sample prizes never enter the user's collection or ledger.
+const retroGoods = demoItems.flatMap((g, i) =>
+  Array.from({ length: [1, 2, 4, 6, 7, 10][i] }, (_, j) => ({
+    id: "retro-" + g.id + "-" + j,
+    name: g.name,
+    photo: g.photo,
+  })),
+);
+function retroBoard() {
+  const board = createBoard(
+    initialProfile,
+    { title: "추억의 뽑기", price: 1000, items: retroGoods.map((g) => g.id) },
+    retroGoods,
+  );
+  board.id = "retro";
+  for (const [user, slot, index] of [
+    [{ id: "soda", name: "소다" }, 9, 0],
+    [{ id: "mint", name: "민트" }, 17, 8],
+    [{ id: "berry", name: "베리" }, 26, 20],
+    [participant],
+  ]) {
+    updateBoard(board, user, { action: "apply" });
+    const ticket = board.tickets.at(-1).id;
+    updateBoard(board, initialProfile, { action: "accepted", ticket });
+    if (slot)
+      updateBoard(board, user, { action: "draw", ticket, slot }, () => index);
+  }
+  return board;
+}
 async function sampleBoards(path, method, data) {
   return transaction(
     ["goods", "settings"],
-    method === "GET" ? "readonly" : "readwrite",
+    "readwrite",
     (goods, finish, tx) => {
       const settings = tx.objectStore("settings");
       const collection = goods.getAll();
       const read = settings.get("boards");
       read.onsuccess = () => {
         const boards = read.result || [];
+        if (!boards.some((b) => b.id === "retro")) {
+          boards.unshift(retroBoard());
+          settings.put(boards, "boards");
+        }
         const items = collection.result;
         if (method === "GET") {
           const list = boards.map((b) =>
@@ -177,6 +210,7 @@ async function sampleBoards(path, method, data) {
               initialProfile.name,
               (id) =>
                 items.find((i) => i.id === id)?.photo ||
+                retroGoods.find((g) => g.id === id)?.photo ||
                 "/assets/headphone-cat.png",
             ),
           );
