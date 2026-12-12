@@ -309,12 +309,22 @@ function results() {
     .join("")}</div>`;
 }
 const defaults = {
-  home: { theme: "pouch" },
+  home: { theme: "banner-08" },
   page: { theme: "plain", opacity: 25 },
   room: { theme: "ribbon" },
 };
 const themes = {
   home: [
+    ["banner-01", "01 귤 고양이"],
+    ["banner-02", "02 물범과 오리"],
+    ["banner-03", "03 핑크 바이닐"],
+    ["banner-04", "04 카피바라"],
+    ["banner-05", "05 빵집 코기"],
+    ["banner-06", "06 우주 토끼"],
+    ["banner-07", "07 레트로 게임"],
+    ["banner-08", "08 헤드폰 냥이"],
+    ["banner-09", "09 여름 축제"],
+    ["banner-10", "10 포카 바인더"],
     ["pouch", "딸기 파우치"],
     ["cabinet", "노을 진열장"],
     ["ribbon", "리본 조명"],
@@ -372,8 +382,11 @@ function choiceFor(target) {
     return { theme: s.user.theme };
   return saved || defaults[target];
 }
+function wallClass(theme) {
+  return "wall " + (theme.startsWith("banner-") ? "banner " : "") + theme;
+}
 function paintWall(el, value) {
-  el.className = "wall " + value.theme;
+  el.className = wallClass(value.theme);
   el.replaceChildren();
   if (value.theme === "photo" && value.src) {
     const image = new Image();
@@ -394,12 +407,23 @@ function decorate() {
     paintWall($(".hero .wall"), hero);
     $(".hero").classList.toggle(
       "contrast",
-      !["pouch", "sky"].includes(hero.theme),
+      !hero.theme.startsWith("banner-") && !["pouch", "sky"].includes(hero.theme),
     );
   }
   if (s.page === "room") {
     paintWall($("#stage .wall"), choiceFor("room"));
   }
+}
+function wallChoices(target) {
+  const presets = themes[target].map(([key, name]) => {
+    const badge = target === "home" && key === defaults.home.theme
+      ? '<em class="default-badge">기본</em>'
+      : "";
+    return `<button type="button" data-act="preset" data-val="${key}"><span class="${wallClass(key)}">${badge}</span>${name}</button>`;
+  });
+  if (target === "home")
+    presets.push(`<button type="button" data-act="choose-wall" data-val="photo"><span class="wall upload-tile">${I("camera", 22)}</span>내 사진 선택</button>`);
+  return presets.join("");
 }
 function showStyle(target) {
   area = target;
@@ -421,10 +445,10 @@ function showStyle(target) {
         ),
       )
       .join("")}</div>
- <section class="wall-form">
- <div class="wall-preview ${target}"><div class="wall"></div>${target === "home" ? "<b>나의 작은 수집방</b>" : target === "page" ? "<b>내 굿즈</b>" : ""}</div>
- <div class="wall-choices">${themes[target].map(([key, name]) => `<button type="button" data-act="preset" data-val="${key}"><span class="wall ${key}"></span>${name}</button>`).join("")}</div>
- <div class="wall-upload">${btn("내 사진 선택", "choose-wall", "btn", "camera")}<input hidden type="file" id="wall-file" accept="image/*">${btn("기본값 복원", "default-wall", "text-btn")}</div>
+ <section class="wall-form${target === "home" ? " banner-form" : ""}">
+ <div class="wall-preview ${target}"><div class="wall"></div>${target === "home" ? `<b>${esc(s.user?.roomName || "나의 작은 수집방")}</b>` : target === "page" ? "<b>내 굿즈</b>" : ""}</div>
+ <div class="wall-choices">${wallChoices(target)}</div>
+ <div class="wall-upload">${target === "home" ? '<strong aria-live="polite"></strong>' : btn("내 사진 선택", "choose-wall", "btn", "camera")}<input hidden type="file" id="wall-file" accept="image/*">${btn("기본값 복원", "default-wall", "text-btn")}</div>
  <div class="adjust" hidden>${[["zoom", "확대", 100, 260], ["x", "좌우 위치", 0, 100], ["y", "상하 위치", 0, 100], ...(target === "page" ? [["opacity", "선명도", 10, 70]] : [])].map(([key, name, min, max]) => `<label>${name}<input type="range" data-adjust="${key}" min="${min}" max="${max}"><output></output></label>`).join("")}</div>
  <p class="hint">${target === "room" && !onDevice && s.user ? "기본 테마는 공개한 방에도 적용돼요. 내 사진은 이 기기에서만 보여요." : "선택한 배경 사진은 이 기기에만 저장돼요."}</p>
  <p class="form-error" role="alert"></p>${btn("배경 적용", "save-wall", "btn primary wide", "check")}</section>`,
@@ -439,6 +463,9 @@ function showStyle(target) {
 }
 function refreshPreview() {
   paintWall($(".wall-preview .wall"), draft);
+  if (area === "home")
+    $(".wall-upload strong").textContent =
+      themes.home.find(([key]) => key === draft.theme)?.[1] || "내 사진";
   document
     .querySelectorAll(".wall-choices button")
     .forEach((b) =>
