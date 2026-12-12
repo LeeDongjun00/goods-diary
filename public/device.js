@@ -1,19 +1,135 @@
+import { demoItems } from "./catalog.js";
+import {
+  createBoard,
+  updateBoard,
+  viewBoard,
+  ticketRequests,
+} from "./lottery.js";
+
+const sample = localStorage.getItem("goods-sample") === "on";
 const initialProfile = {
-  id: "device",
-  name: "기기 보관함",
-  roomName: "나의 작은 수집방",
+  id: sample ? "sample-device" : "device",
+  name: sample ? "샘플 보관함" : "기기 보관함",
+  roomName: sample ? "샘플 수집방" : "나의 작은 수집방",
   public: false,
   theme: "ribbon",
 };
+function seedSamples(tx) {
+  const goods = tx.objectStore("goods");
+  const board = createBoard(
+    initialProfile,
+    {
+      title: "달콤한 랜덤 굿즈",
+      price: 3500,
+      items: demoItems.slice(2).map((g) => g.id),
+    },
+    demoItems,
+  );
+  const winner = { id: "first", name: "하늘" };
+  updateBoard(board, winner, { action: "apply" });
+  const ticket = board.tickets[0].id;
+  updateBoard(board, initialProfile, { action: "accepted", ticket });
+  updateBoard(board, winner, { action: "draw", ticket, slot: 2 }, () => 0);
+  updateBoard(board, participant, { action: "apply" });
+  tx.objectStore("settings").put([board], "boards");
+  for (const item of demoItems) {
+    const prize = board.prizes.find((p) => p.id === item.id);
+    goods.add({
+      ...item,
+      created: Date.parse(item.date),
+      ...(item.id === demoItems[1].id
+        ? { placement: null, favorite: true }
+        : {}),
+      ...(prize ? { boardId: board.id, drawn: !!prize.slot } : {}),
+    });
+  }
+  goods.add({
+    id: "sample-headphones",
+    name: "체리 헤드폰 고양이 키링",
+    category: "키링",
+    photo: "/assets/headphone-cat.png",
+    series: "나이트 플레이리스트",
+    date: "2026-12-12",
+    price: 19500,
+    note: "팝업 첫날에 데려온 한정 컬러",
+    mode: "keep",
+    favorite: true,
+    created: Date.parse("2026-12-12"),
+    placement: demoItems[1].placement,
+  });
+  goods.add({
+    id: "sample-tote",
+    name: "리프 미니 에코백",
+    category: "패브릭",
+    photo: "/assets/tote.jpg",
+    series: "그린 데이",
+    date: "2026-11-03",
+    price: 14000,
+    note: "전시회 기념품 숍에서 구매",
+    mode: "keep",
+    favorite: false,
+    placement: null,
+    created: Date.parse("2026-11-03"),
+  });
+  const entries = tx.objectStore("entries");
+  for (const [id, name, category, series, date, price, kind, note] of [
+    [
+      "album",
+      "윈터 스페셜 앨범",
+      "앨범",
+      "오로라 · 하루",
+      "2026-12-11",
+      24800,
+      "expense",
+      "예약 구매 · 배송 기다리는 중",
+    ],
+    [
+      "ticket",
+      "별빛 콘서트 포토 티켓",
+      "지류",
+      "스타라이트 · 리루",
+      "2026-11-29",
+      5000,
+      "expense",
+      "공연장 부스에서 구입",
+    ],
+    [
+      "sale",
+      "중복 키링 판매",
+      "키링",
+      "포켓 프렌즈",
+      "2026-12-06",
+      9000,
+      "income",
+      "배송비 제외",
+    ],
+  ])
+    entries.add({
+      id: "sample-" + id,
+      name,
+      category,
+      series,
+      date,
+      price,
+      kind,
+      note,
+      created: Date.parse(date),
+    });
+}
+
 const database = new Promise((resolve, reject) => {
-  const open = indexedDB.open("my-goods-device", 2);
-  open.onupgradeneeded = () => {
+  const open = indexedDB.open(
+    sample ? "my-goods-sample" : "my-goods-device",
+    2,
+  );
+  open.onupgradeneeded = (event) => {
     const db = open.result;
     if (!db.objectStoreNames.contains("goods"))
       db.createObjectStore("goods", { keyPath: "id" });
     if (!db.objectStoreNames.contains("settings"))
       db.createObjectStore("settings");
     db.createObjectStore("entries", { keyPath: "id" });
+    if (sample && event.oldVersion === 0) seedSamples(open.transaction);
   };
   open.onsuccess = () => {
     open.result.onversionchange = () => open.result.close();
@@ -41,7 +157,77 @@ async function transaction(name, mode, fn) {
   });
 }
 
+const participant = { id: "guest", name: "모모" };
+async function sampleBoards(path, method, data) {
+  return transaction(
+    ["goods", "settings"],
+    method === "GET" ? "readonly" : "readwrite",
+    (goods, finish, tx) => {
+      const settings = tx.objectStore("settings");
+      const collection = goods.getAll();
+      const read = settings.get("boards");
+      read.onsuccess = () => {
+        const boards = read.result || [];
+        const items = collection.result;
+        if (method === "GET") {
+          const list = boards.map((b) =>
+            viewBoard(
+              b,
+              initialProfile,
+              initialProfile.name,
+              (id) =>
+                items.find((i) => i.id === id)?.photo ||
+                "/assets/headphone-cat.png",
+            ),
+          );
+          return finish(
+            path === "requests" ? list.flatMap(ticketRequests) : list,
+          );
+        }
+        let board;
+        try {
+          if (method === "POST") {
+            board = createBoard(initialProfile, data, items);
+            boards.unshift(board);
+          } else {
+            board = boards.find((b) => b.id === path.slice(7));
+            if (!board) throw new Error("복권판을 찾을 수 없어요.");
+            updateBoard(
+              board,
+              data.guest ? participant : initialProfile,
+              data,
+              (n) => Math.floor(Math.random() * n),
+            );
+          }
+        } catch (e) {
+          finish({ error: e.message });
+          return;
+        }
+        for (const prize of board.prizes) {
+          const g = items.find((item) => item.id === prize.id);
+          if (g)
+            goods.put({
+              ...g,
+              boardId: board.closed && !prize.slot ? null : board.id,
+              drawn: !!prize.slot,
+            });
+        }
+        settings.put(boards, "boards");
+        finish({ id: board.id });
+      };
+    },
+  ).then((value) => {
+    if (value.error) throw new Error(value.error);
+    return value;
+  });
+}
+
 export async function deviceApi(path, method, data) {
+  if (
+    sample &&
+    (path === "requests" || path === "boards" || path.startsWith("boards/"))
+  )
+    return sampleBoards(path, method, data);
   if (path === "me") {
     const user = await transaction("settings", "readonly", (store, finish) => {
       const read = store.get("profile");

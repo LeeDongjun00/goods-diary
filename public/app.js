@@ -38,8 +38,10 @@ const navs = [
   ["ledger", "wallet", "가계부"],
   ["explore", "globe", "구경하기"],
   ["requests", "inbox", "신청함"],
+  ["settings", "settings", "설정"],
 ];
 const statusNames = {
+  drawn: "당첨 완료",
   pending: "대기 중",
   accepted: "수락됨",
   declined: "거절됨",
@@ -52,6 +54,8 @@ const s = {
   requests: [],
   rooms: [],
   visit: null,
+  boards: [],
+  boardId: "",
   page: "home",
   filter: "전체",
   query: "",
@@ -129,16 +133,26 @@ function go(page) {
 async function route() {
   const seq = ++sequence;
   const [page, id] = location.hash.slice(1).split("/");
+  s.boardId = page === "boards" ? id || "" : "";
   s.page =
-    page === "visit" && id
-      ? "visit"
-      : navs.some((n) => n[0] === page)
-        ? page
-        : "home";
+    page === "boards"
+      ? "boards"
+      : page === "visit" && id
+        ? "visit"
+        : navs.some((n) => n[0] === page)
+          ? page
+          : "home";
   s.draft = null;
   s.selected = null;
   if ($("#dialog").open) close();
   try {
+    if (s.page === "boards" && (!onDevice || sampling())) {
+      const boards = await api("boards");
+      if (seq !== sequence) return;
+      s.boards = boards;
+      if (s.user) await personal();
+      if (seq !== sequence) return;
+    }
     if (s.page === "explore") {
       const rooms = await api("rooms");
       if (seq !== sequence) return;
@@ -171,7 +185,10 @@ async function route() {
     }
   }
 }
-const label = () => navs.find((n) => n[0] === s.page)?.[2] || "공개 전시룸";
+const label = () =>
+  s.page === "boards"
+    ? "도전 복권"
+    : navs.find((n) => n[0] === s.page)?.[2] || "공개 전시룸";
 
 const palettes = [
   ["berry", "딸기 밀크", "#d53568"],
@@ -194,22 +211,58 @@ function paletteDialog() {
   );
 }
 function chrome() {
-  const active = s.page === "visit" ? "explore" : s.page;
+  const active = ["visit", "boards"].includes(s.page) ? "explore" : s.page;
   const links = navs
     .map(
       ([p, i, n]) =>
         `<a class="nav-link ${active === p ? "active" : ""}" href="#${p}" ${active === p ? 'aria-current="page"' : ""}>${I(i, 20)}<span>${n}</span>${p === "requests" && counts() ? `<b>${counts()}</b>` : ""}</a>`,
     )
     .join("");
-  const brand = `<a href="#home" class="brand"><img src="/assets/mascot.jpg" alt=""><span>오브제룸</span></a>`;
-  const switcher = onDevice
-    ? ib("온라인 연결", "connect", "globe")
-    : android
-      ? `<a href="${localHome}" class="icon-btn" aria-label="기기 보관함">${I("box", 19)}</a>`
-      : "";
   $("#mobile-nav").innerHTML = links;
-  $("#top").innerHTML =
-    `<div class="top-inner">${brand}<nav aria-label="주 메뉴">${links}</nav><div class="utilities">${switcher}${ib("배경 꾸미기", "custom-page", "image")}${ib("최애 컬러 변경", "palette", "palette")}${ib("신청 알림", "requests", "bell", counts() ? "data-dot" : "")}${btn(s.user ? `<span>${esc(s.user.name)}</span>` : "로그인", "profile", "account", "user", 'aria-label="내 계정 및 전시룸 설정"')}</div></div>`;
+}
+const sampling = () => onDevice && s.user?.id === "sample-device";
+function settings() {
+  const row = (icon, title, action, value = "") =>
+    `<button class="preference" data-act="${action}"><i>${I(icon)}</i>${title}<small>${esc(value)}</small>${I("right", 16)}</button>`;
+  const palette = palettes.find(
+    ([key]) => key === document.documentElement.dataset.palette,
+  );
+  const banner = themes.home.find(([key]) => key === choiceFor("home").theme);
+  const sample = sampling();
+  return `<section class="preferences"><h1>설정</h1>
+    <button class="my-profile" data-act="profile">
+      <img src="/assets/headphone-cat.png" alt="">
+      <span><strong>${esc(s.user?.name || "로그인")}</strong>
+      <small>${s.user ? esc(s.user.roomName) + " · " + (s.user.public ? "공개" : "비공개") : "계정을 만들고 내 전시룸을 시작하세요"}</small></span>
+      ${I("edit", 20)}
+    </button>
+    <div class="preference-groups">
+      <section><h2>화면 꾸미기</h2><div>
+        ${row("image", "홈 배너", "custom-home", banner?.[1] || "내 사진")}
+        ${row("stack", "앱 배경", "custom-page")}
+        ${row("room", "전시룸 배경", "custom-room")}
+        ${row("palette", "최애 컬러", "palette", palette[1])}
+      </div></section>
+      <section><h2>계정 및 보관함</h2><div>
+        ${row("user", s.user ? "프로필 · 전시룸 설정" : "로그인 및 회원가입", "profile")}
+        ${row("bell", "신청 알림", "requests", counts() ? counts() + "건" : "")}
+        ${
+          onDevice
+            ? row("globe", "온라인 연결", "connect") +
+              row(
+                "box",
+                sample ? "내 보관함으로 전환" : "샘플 보관함 열기",
+                "switch-storage",
+                sample ? "샘플 사용 중" : "",
+              )
+            : android
+              ? row("box", "기기 보관함", "local-home")
+              : ""
+        }
+      </div>
+      ${onDevice ? "<p>샘플 보관함에서 추가하거나 바꾼 기록은 내 보관함과 별도로 저장돼요.</p>" : ""}
+      </section>
+    </div></section>`;
 }
 function head(title, desc, action = "") {
   return `<div class="page-head"><div><h1>${esc(title)}</h1><p>${esc(desc)}</p></div>${action}</div>`;
@@ -220,7 +273,11 @@ function stats(rows) {
 function home() {
   const items = s.items;
   const favorites = items.filter((g) => g.favorite);
-  const badge = s.user ? "" : '<span class="sample-tag">예시 컬렉션</span>';
+  const badge = sampling()
+    ? btn("샘플 종료", "switch-storage", "exit-sample")
+    : s.user
+      ? ""
+      : '<span class="sample-tag">예시 컬렉션</span>';
   const favRail =
     favorites.length && s.user
       ? `<section class="picks" aria-label="최애 바로가기"><button data-act="filter" data-val="즐겨찾기" class="pick-title">${I("heart", 17)} 최애 픽 ${I("right", 13)}</button><div>${favorites.map((g) => `<button data-act="detail" data-id="${g.id}" aria-label="${esc(g.name)}"><img src="${g.photo}" alt="" loading="lazy"><span>${esc(g.name)}</span></button>`).join("")}</div></section>`
@@ -265,6 +322,13 @@ function starter() {
   return `<section class="starter"><h3>어떤 굿즈부터 기록할까요?</h3><p>종류를 고르면 바로 사진을 등록할 수 있어요.</p>
  <div class="starter-grid">${demoItems.map((g) => `<button class="starter-card" data-act="start-category" data-val="${g.category}"><div><img src="${g.photo}" alt=""><span>${I("plus", 16)}</span></div><b>${g.category}</b></button>`).join("")}</div></section>`;
 }
+function tradeLabel(g) {
+  return g.boardId
+    ? g.drawn
+      ? "당첨 완료"
+      : "도전 복권"
+    : accessLabels[g.mode];
+}
 function results() {
   if (!s.items.length) return starter();
   const q = s.query.trim().toLocaleLowerCase();
@@ -301,7 +365,7 @@ function results() {
       (
         g,
       ) => `<article class="goods"><button class="item-main" data-act="detail" data-id="${g.id}">
- <img loading="lazy" src="${g.photo}" alt=""><span class="item-info"><span class="item-tags"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span>${g.placement ? `<span class="display-tag">${I("room", 12)} 전시 중</span>` : ""}${g.mode !== "keep" ? `<span class="badge cat2">${accessLabels[g.mode]}</span>` : ""}</span>
+ <img loading="lazy" src="${g.photo}" alt=""><span class="item-info"><span class="item-tags"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span>${g.placement ? `<span class="display-tag">${I("room", 12)} 전시 중</span>` : ""}${g.boardId || g.mode !== "keep" ? `<span class="badge cat2">${tradeLabel(g)}</span>` : ""}</span>
  <strong>${esc(g.name)}</strong>${g.series ? `<small>${esc(g.series)}</small>` : ""}</span>
  <span class="item-numbers"><strong>${money(g.price)}원</strong><small>${dotted(g.date)}</small></span></button>
  ${ib("최애 " + (g.favorite ? "해제" : "추가"), "favorite", "heart", `data-id="${g.id}" aria-pressed="${g.favorite}"`)}</article>`,
@@ -407,7 +471,8 @@ function decorate() {
     paintWall($(".hero .wall"), hero);
     $(".hero").classList.toggle(
       "contrast",
-      !hero.theme.startsWith("banner-") && !["pouch", "sky"].includes(hero.theme),
+      !hero.theme.startsWith("banner-") &&
+        !["pouch", "sky"].includes(hero.theme),
     );
   }
   if (s.page === "room") {
@@ -416,13 +481,16 @@ function decorate() {
 }
 function wallChoices(target) {
   const presets = themes[target].map(([key, name]) => {
-    const badge = target === "home" && key === defaults.home.theme
-      ? '<em class="default-badge">기본</em>'
-      : "";
+    const badge =
+      target === "home" && key === defaults.home.theme
+        ? '<em class="default-badge">기본</em>'
+        : "";
     return `<button type="button" data-act="preset" data-val="${key}"><span class="${wallClass(key)}">${badge}</span>${name}</button>`;
   });
   if (target === "home")
-    presets.push(`<button type="button" data-act="choose-wall" data-val="photo"><span class="wall upload-tile">${I("camera", 22)}</span>내 사진 선택</button>`);
+    presets.push(
+      `<button type="button" data-act="choose-wall" data-val="photo"><span class="wall upload-tile">${I("camera", 22)}</span>내 사진 선택</button>`,
+    );
   return presets.join("");
 }
 function showStyle(target) {
@@ -594,7 +662,7 @@ function room() {
     ) +
     `<section class="display-wrap"><div class="display-bar"><span>${I("room", 17)} 전시 중 ${shown.length}개</span><span>${I(u.public ? "globe" : "lock", 14)} ${u.public ? "공개" : "비공개"}</span></div><div class="stage ${u.theme} ${s.draft ? "editing" : ""}" id="stage">${visit ? "" : '<div class="wall"></div>'}${shown.map(art).join("")}${shown.length ? "" : visit ? '<span class="stage-empty">아직 전시한 굿즈가 없어요.</span>' : s.draft ? '<span class="stage-empty">아래에서 굿즈를 골라 주세요.</span>' : items.length ? btn("첫 굿즈 배치하기", "edit-room", "btn stage-empty", "plus") : btn("전시할 굿즈 등록", "add", "btn stage-empty", "plus")}</div>${controls}</section>
  <div class="section-head"><h2>${s.draft ? "배치할 굿즈" : "소장 굿즈"} <b>${items.length}</b></h2>${!visit && !s.draft ? btn("전시룸 설정", "profile", "btn small", "settings") : ""}${u.public && !s.draft ? btn("링크 복사", "share", "btn small", "share", `data-id="${u.id}"`) : ""}</div>
- <div class="tray">${items.map((g) => `<button data-act="${s.draft ? "place" : "detail"}" data-id="${g.id}" class="tray-card"><img src="${g.photo}" alt=""><span><b>${esc(g.name)}</b><small>${s.draft ? (g.placement ? "전시 중" : "배치하기") : accessLabels[g.mode]}</small></span></button>`).join("")}</div>${items.length ? "" : empty("box", "아직 등록된 굿즈가 없어요", visit ? "컬렉터가 굿즈를 추가하면 여기에 표시돼요." : "컬렉션에 굿즈를 먼저 등록해 주세요.", visit ? "" : btn("굿즈 등록", "add"))}`
+ <div class="tray">${items.map((g) => `<button data-act="${s.draft ? "place" : "detail"}" data-id="${g.id}" class="tray-card"><img src="${g.photo}" alt=""><span><b>${esc(g.name)}</b><small>${s.draft ? (g.placement ? "전시 중" : "배치하기") : tradeLabel(g)}</small></span></button>`).join("")}</div>${items.length ? "" : empty("box", "아직 등록된 굿즈가 없어요", visit ? "컬렉터가 굿즈를 추가하면 여기에 표시돼요." : "컬렉션에 굿즈를 먼저 등록해 주세요.", visit ? "" : btn("굿즈 등록", "add"))}`
   );
 }
 const colors = [
@@ -668,7 +736,7 @@ function entryForm(record = null, defaults = {}) {
     완료: "금액 입력 완료",
   };
   modal(
-    record ? "내역 수정" : "가계부 등록",
+    (sampling() ? "샘플 · " : "") + (record ? "내역 수정" : "가계부 등록"),
     `<form id="entry-form" data-id="${record?.id || ""}" data-key="${record?.id || newEntryKey()}" data-kind="${kind}">
     <div class="entry-amount">
       <div class="kind-tabs" role="group" aria-label="내역 종류">
@@ -820,7 +888,7 @@ function ledger() {
   });
   return (
     head(
-      "굿즈 가계부",
+      sampling() ? "샘플 가계부" : "굿즈 가계부",
       "수입과 지출을 기록하고 구매 내역에서 굿즈를 등록해요.",
       '<div class="ledger-actions">' +
         pick(
@@ -860,10 +928,14 @@ function connectPanel(page) {
     <p>기기 보관함의 사진과 기록은 이 태블릿에만 저장됩니다. 온라인 계정의 컬렉션은 별도로 관리해요.</p>
     <a class="btn green" href="${onlineHome}#${page}">서버 연결하기 ${I("arrow", 16)}</a></div>`;
 }
+function marketTabs() {
+  return `<div class="market-tabs"><a href="#explore" ${s.page === "explore" ? 'aria-current="page"' : ""}>${I("room", 17)} 공개 전시룸</a><a href="#boards" ${s.page === "boards" ? 'aria-current="page"' : ""}>${I("ticket", 18)} 도전 복권</a></div>`;
+}
 function explore() {
   if (onDevice)
     return (
-      head("공개 전시룸", "다른 컬렉터의 전시를 둘러보세요.") +
+      head("구경하기", "다른 컬렉터의 전시를 둘러보세요.") +
+      marketTabs() +
       connectPanel("explore")
     );
   const cover = (u) =>
@@ -877,14 +949,15 @@ function explore() {
           .join("")}</div>`;
   return (
     head(
-      "공개 전시룸",
+      "구경하기",
       "다른 컬렉터의 방을 방문하고, 마음에 드는 굿즈를 발견해요.",
     ) +
+    marketTabs() +
     `<div class="rooms-grid">${[...s.rooms, { ...demoUser, count: demoItems.length }].map((u) => `<a class="room-card" href="#visit/${u.id}">${cover(u)}<div><small>${esc(u.name)}</small><h2>${esc(u.roomName)}</h2><span>${I("box", 15)} 소장 굿즈 ${u.count}개 ${I("arrow", 17)}</span></div></a>`).join("")}</div>`
   );
 }
 function requests() {
-  if (onDevice)
+  if (onDevice && !sampling())
     return (
       head("신청함", "구매와 교환 신청을 관리해요.") + connectPanel("requests")
     );
@@ -901,32 +974,37 @@ function requests() {
   const received = s.inbox === "received",
     rs = s.requests.filter((r) => (r.owner === s.user.id) === received);
   return (
-    head("신청함", "구매와 교환 신청의 내용과 진행 상태를 확인해요.") +
+    head(
+      "신청함",
+      "구매·교환과 복권 신청을 확인해요.",
+      btn("도전 복권", "open-boards", "btn", "ticket"),
+    ) +
     `<div class="tabs">${btn("받은 신청", "received", received ? "chip selected" : "chip")}${btn("보낸 신청", "sent", received ? "chip" : "chip selected")}</div>${
       rs
-        .map(
-          (r) =>
-            `<article class="request panel"><div><span class="badge cat1">${r.kind === "sell" ? "구매" : "교환"} 신청</span> <span class="status">${statusNames[r.status]}</span></div><h3>${esc(r.goodsName)}</h3><small>${received ? "보낸 사람 " + esc(r.senderName) : "받는 사람 " + esc(r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small><p>${esc(r.message)}</p>${
-              r.status === "pending"
-                ? `<div class="actions">${(received
-                    ? [
-                        ["수락", "accepted"],
-                        ["거절", "declined"],
-                      ]
-                    : [["신청 취소", "cancelled"]]
-                  )
-                    .map(([t, v]) =>
-                      btn(
-                        t,
-                        "resolve",
-                        v === "accepted" ? "btn green small" : "btn small",
-                        "",
-                        `data-id="${r.id}" data-val="${v}"`,
-                      ),
+        .map((r) =>
+          r.kind === "draw"
+            ? drawRequest(r, received)
+            : `<article class="request panel"><div><span class="badge cat1">${r.kind === "sell" ? "구매" : "교환"} 신청</span> <span class="status">${statusNames[r.status]}</span></div><h3>${esc(r.goodsName)}</h3><small>${received ? "보낸 사람 " + esc(r.senderName) : "받는 사람 " + esc(r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small><p>${esc(r.message)}</p>${
+                r.status === "pending"
+                  ? `<div class="actions">${(received
+                      ? [
+                          ["수락", "accepted"],
+                          ["거절", "declined"],
+                        ]
+                      : [["신청 취소", "cancelled"]]
                     )
-                    .join("")}</div>`
-                : ""
-            }</article>`,
+                      .map(([t, v]) =>
+                        btn(
+                          t,
+                          "resolve",
+                          v === "accepted" ? "btn green small" : "btn small",
+                          "",
+                          `data-id="${r.id}" data-val="${v}"`,
+                        ),
+                      )
+                      .join("")}</div>`
+                  : ""
+              }</article>`,
         )
         .join("") ||
       empty(
@@ -944,7 +1022,16 @@ function requests() {
 }
 function render() {
   chrome();
-  const pages = { home, room, visit: room, ledger, explore, requests };
+  const pages = {
+    home,
+    room,
+    visit: room,
+    ledger,
+    explore,
+    requests,
+    settings,
+    boards: boardPage,
+  };
   $("#content").innerHTML = pages[s.page]();
   decorate();
   $("#content").setAttribute("aria-busy", "false");
@@ -991,7 +1078,8 @@ function goodsForm(g, category) {
   photoDraft = null;
   const collecting = g?.kind === "expense";
   modal(
-    collecting ? "컬렉션 등록" : g ? "굿즈 수정" : "굿즈 등록",
+    (sampling() ? "샘플 · " : "") +
+      (collecting ? "컬렉션 등록" : g ? "굿즈 수정" : "굿즈 등록"),
     `<form id="goods-form" data-id="${collecting ? "" : g?.id || ""}" data-purchase="${collecting ? g.id : ""}">${collecting ? `<div class="entry-source"><span>${I("wallet", 16)} 구매 기록을 불러왔어요.</span>${btn("기록 수정", "edit-entry", "text-btn", "edit", `data-id="${g.id}"`)}</div>` : ""}<div class="photo-upload"><div id="photo-preview">${g?.photo ? `<img src="${g.photo}" alt="등록된 사진">` : I("camera", 35)}</div><div><b>굿즈 사진</b><small>앨범에서 고르거나 바로 촬영해요.</small><div class="actions">${btn("사진 선택", "upload", "btn small")}${btn("촬영", "capture", "btn small", "camera")}</div></div><input hidden type="file" id="file" accept="image/*"><input hidden type="file" id="camera" capture="environment" accept="image/*"></div>
  <label>굿즈 이름<input name="name" value="${esc(g?.name)}" placeholder="예) 첫 팬미팅 한정 포토카드" required maxlength="80"></label><div class="form-cols"><label>카테고리${pick(
    "카테고리",
@@ -1044,31 +1132,33 @@ function detail(id) {
   const own = s.user && !publicItem;
   modal(
     "굿즈 상세",
-    `<div class="detail-photo"><img src="${g.photo}" alt="${esc(g.name)}"></div><div class="detail-title"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span><h3>${esc(g.name)}</h3><p>${esc(g.series || "시리즈 미지정")}</p></div><dl class="detail-fields">${!publicItem ? `<dt>구매 가격</dt><dd>${money(g.price)}원</dd><dt>구매일</dt><dd>${dotted(g.date)}</dd>` : ""}<dt>거래 상태</dt><dd>${accessLabels[g.mode]}</dd></dl>${!publicItem && g.note ? `<h4>나만의 메모</h4><p class="note">${esc(g.note)}</p>` : ""}<div class="actions">${
-      own
-        ? btn("삭제", "delete", "btn danger", "", `data-id="${id}"`) +
-          btn(
-            g.placement ? "전시 해제" : "내 방에 전시",
-            "display-item",
-            "btn",
-            "room",
-            `data-id="${id}"`,
-          ) +
-          btn("수정", "edit", "btn green", "edit", `data-id="${id}"`)
-        : publicItem && s.visit.user.id !== s.user?.id
-          ? ["sell", "trade"]
-              .filter((k) => g.mode === k || g.mode === "both")
-              .map((k) =>
-                btn(
-                  k === "sell" ? "구매 신청" : "교환 신청",
-                  "apply",
-                  "btn green",
-                  "",
-                  `data-id="${id}" data-val="${k}"`,
-                ),
-              )
-              .join("")
-          : ""
+    `<div class="detail-photo"><img src="${g.photo}" alt="${esc(g.name)}"></div><div class="detail-title"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span><h3>${esc(g.name)}</h3><p>${esc(g.series || "시리즈 미지정")}</p></div><dl class="detail-fields">${!publicItem ? `<dt>구매 가격</dt><dd>${money(g.price)}원</dd><dt>구매일</dt><dd>${dotted(g.date)}</dd>` : ""}<dt>거래 상태</dt><dd>${tradeLabel(g)}</dd></dl>${!publicItem && g.note ? `<h4>나만의 메모</h4><p class="note">${esc(g.note)}</p>` : ""}<div class="actions">${
+      g.boardId
+        ? `<a class="btn primary" href="#boards/${g.boardId}">복권판 보기</a>`
+        : own
+          ? btn("삭제", "delete", "btn danger", "", `data-id="${id}"`) +
+            btn(
+              g.placement ? "전시 해제" : "내 방에 전시",
+              "display-item",
+              "btn",
+              "room",
+              `data-id="${id}"`,
+            ) +
+            btn("수정", "edit", "btn green", "edit", `data-id="${id}"`)
+          : publicItem && s.visit.user.id !== s.user?.id
+            ? ["sell", "trade"]
+                .filter((k) => g.mode === k || g.mode === "both")
+                .map((k) =>
+                  btn(
+                    k === "sell" ? "구매 신청" : "교환 신청",
+                    "apply",
+                    "btn green",
+                    "",
+                    `data-id="${id}" data-val="${k}"`,
+                  ),
+                )
+                .join("")
+            : ""
     }</div>`,
   );
 }
@@ -1117,11 +1207,29 @@ function clampArt(p) {
 }
 async function action(a, el) {
   const { id, val } = el.dataset;
+  if (a.startsWith("board-")) return boardAction(a, el);
   if (navs.some((n) => n[0] === a)) {
     go(a);
     return;
   }
   switch (a) {
+    case "open-boards":
+      guestBoard = "";
+      go("boards");
+      return;
+    case "local-home":
+      location.href = localHome;
+      return;
+    case "switch-storage":
+      if (!onDevice) return;
+      localStorage.setItem("goods-sample", sampling() ? "off" : "on");
+      history.replaceState(
+        null,
+        "",
+        s.page === "boards" && !sampling() ? "#boards" : "#home",
+      );
+      location.reload();
+      return;
     case "palette":
       paletteDialog();
       return;
@@ -1129,6 +1237,7 @@ async function action(a, el) {
       localStorage.setItem("goods-palette", val);
       setPalette(val);
       close();
+      if (s.page === "settings") render();
       toast("최애 컬러를 적용했어요.");
       return;
     case "custom-home":
@@ -1427,7 +1536,9 @@ document.addEventListener("submit", async (e) => {
   const err = f.querySelector(".form-error");
   if (err) err.textContent = "";
   try {
-    if (f.id === "auth") {
+    if (f.id === "board-form") {
+      await createDraw(f, b);
+    } else if (f.id === "auth") {
       s.user = await api(
         f.dataset.register === "true" ? "register" : "login",
         "POST",
@@ -1439,7 +1550,8 @@ document.addEventListener("submit", async (e) => {
       s.query = "";
       s.month = "all";
       close();
-      render();
+      if (s.page === "boards") await route();
+      else render();
       toast("내 컬렉션을 열었어요.");
       const fn = nextAfterAuth;
       nextAfterAuth = null;
@@ -1579,6 +1691,328 @@ document.addEventListener("keydown", (e) => {
   el.style.top = p.y + "%";
 });
 window.addEventListener("hashchange", route);
+// Pick up approvals and newly opened slots without resetting the user's place.
+let checkingBoard = false;
+setInterval(async () => {
+  const seq = sequence;
+  if (
+    onDevice ||
+    checkingBoard ||
+    document.hidden ||
+    $("#dialog").open ||
+    !["boards", "requests"].includes(s.page)
+  )
+    return;
+  checkingBoard = true;
+  try {
+    const [boards, requests] = await Promise.all([
+      s.page === "boards" ? api("boards") : s.boards,
+      s.user ? api("requests") : s.requests,
+    ]);
+    if (seq !== sequence || $("#dialog").open || document.hidden) return;
+    if (
+      JSON.stringify(boards) !== JSON.stringify(s.boards) ||
+      JSON.stringify(requests) !== JSON.stringify(s.requests)
+    ) {
+      s.boards = boards;
+      s.requests = requests;
+      render();
+    }
+  } catch {
+    // Keep the last view available until the next refresh.
+  } finally {
+    checkingBoard = false;
+  }
+}, 10000);
+
+let guestBoard = "";
+function drawRequest(r, received) {
+  const options =
+    r.status === "pending"
+      ? received
+        ? [
+            ["승인", "accepted"],
+            ["거절", "declined"],
+          ]
+        : [["신청 취소", "cancelled"]]
+      : [];
+  return `<article class="request panel"><div><span class="badge cat1">도전 복권</span> <span class="status">${r.status === "accepted" ? "뽑기 가능" : statusNames[r.status]}</span></div>
+ <h3>${esc(r.goodsName)}</h3><small>${esc(received ? r.senderName : r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small>
+ <p>${esc(r.message)}</p><div class="actions"><a class="btn small" href="#boards/${r.board}">복권판 보기</a>
+ ${options.map(([name, status]) => ticketButton(name, status, r.board, r.id)).join("")}</div></article>`;
+}
+function ticketButton(label, status, id, ticket = "") {
+  return btn(
+    label,
+    "board-confirm",
+    status === "accepted" ? "btn primary small" : "btn small",
+    "",
+    `data-id="${id}" data-val="${status}" data-ticket="${ticket}"`,
+  );
+}
+function boardPage() {
+  const active = s.boards.find((b) => b.id === s.boardId);
+  if (onDevice && !sampling())
+    return (
+      head("구경하기", "") +
+      marketTabs() +
+      connectPanel("boards") +
+      `<p class="hint">샘플 보관함에서 방장과 참여자 역할로 복권을 체험할 수 있어요.</p>${btn("샘플 보관함 열기", "switch-storage", "text-btn")}`
+    );
+  if (s.boardId)
+    return active
+      ? boardDetail(active)
+      : empty(
+          "ticket",
+          "복권판을 볼 수 없어요",
+          "목록에서 공개된 판을 확인해 주세요.",
+          btn("목록으로", "open-boards"),
+        );
+  return (
+    head(
+      "구경하기",
+      "마음에 드는 판을 찾아 한 장씩 뜯어 보세요.",
+      btn("복권 만들기", "board-new", "btn primary", "plus"),
+    ) +
+    marketTabs() +
+    `<div class="draw-intro"><div>${I("ticket", 21)}<b>${sampling() ? "샘플 복권판" : "도전 복권"}</b></div>
+ <p>한 번 승인받으면 한 장을 뽑을 수 있어요. 표시된 가격은 1회 기준이며 앱에서 결제되지 않아요.</p>
+ ${sampling() ? "<p>샘플에서는 직접 방장과 참여자를 번갈아 체험할 수 있어요.</p>" + btn("온라인 연결", "connect", "text-btn") : ""}
+ </div>
+ <div class="section-head"><h2>복권판 <b>${s.boards.length}</b></h2>${btn("새로고침", "board-refresh", "text-btn")}</div>
+ <div class="board-list">${s.boards
+   .map((b) => {
+     const left = b.prizes.filter((p) => !p.slot).length;
+     const own = b.owner === s.user?.id;
+     const state = b.closed
+       ? "마감"
+       : own
+         ? "내가 만든 판"
+         : b.tickets.some((t) => t.status === "accepted")
+           ? "뽑기 가능"
+           : b.tickets.some((t) => t.status === "pending")
+             ? "승인 대기"
+             : !b.available
+               ? "예약 완료"
+               : "참여 가능";
+     return `<a href="#boards/${b.id}" class="board-card panel"><div class="ticket-caption"><span>${esc(b.ownerName)}</span><b>${state}</b></div>
+ <h3>${esc(b.title)}</h3>
+ <div class="prize-strip">${b.prizes
+   .slice(0, 5)
+   .map(
+     (p) =>
+       `<div class="${p.slot ? "won" : ""}"><img loading="lazy" src="${p.photo}" alt="${esc(p.name)}">${p.slot ? "<span>당첨</span>" : ""}</div>`,
+   )
+   .join("")}</div>
+ <div class="ticket-caption"><strong>1회 ${money(b.price)}원</strong><span>남은 굿즈 ${left} / ${b.prizes.length} ${I("right", 14)}</span></div></a>`;
+   })
+   .join(
+     "",
+   )}</div>${s.boards.length ? "" : empty("ticket", "열린 복권판이 없어요", "소장한 굿즈를 골라 첫 복권판을 만들어 보세요.", btn("복권 만들기", "board-new"))}`
+  );
+}
+function boardDetail(b) {
+  const guest = sampling() && guestBoard === b.id;
+  const own = !guest && b.owner === s.user?.id;
+  const meId = guest ? "guest" : s.user?.id;
+  const mine = b.tickets.filter((t) => t.sender === meId);
+  const active = mine.find((t) => ["pending", "accepted"].includes(t.status));
+  const ready = active?.status === "accepted" && !b.closed;
+  const pending = b.tickets.filter((t) => t.status === "pending");
+  const left = b.prizes.filter((p) => !p.slot).length;
+  const waiting = b.tickets.filter((t) => t.status === "accepted").length;
+  const action = b.closed
+    ? "마감"
+    : own
+      ? "방장"
+      : ready
+        ? "한 장을 골라 뜯어 보세요"
+        : active
+          ? "승인 대기 중"
+          : !b.available
+            ? "남은 칸 예약 완료"
+            : "참여 가능";
+  return `<div class="draw-tools">${btn("복권판 목록", "open-boards", "text-btn", "list")}${btn("새로고침", "board-refresh", "text-btn")}</div>
+ <section class="draw-detail">
+ ${sampling() ? `<div class="draw-tools sampling"><b>샘플 · ${guest ? "참여자 모모" : "방장"}</b>${btn(guest ? "방장으로 보기" : "참여자로 보기", "board-role", "btn small", "user", `data-id="${b.id}"`)}</div>` : ""}
+ <div class="ticket-caption"><span>${esc(b.ownerName)} · 도전 복권</span><b>${action}</b></div>
+ <h1>${esc(b.title)}</h1>
+ <p class="draw-price">1회 <strong>${money(b.price)}원</strong> · 총 ${b.prizes.length}장 · 남은 ${left}장 · 예약 ${waiting}장</p>
+ <div class="draw-layout"><div>
+ <div class="draw-sheet">${b.prizes
+   .map((_, index) => {
+     const slot = index + 1,
+       prize = b.prizes.find((p) => p.slot === slot);
+     return `<button type="button" class="ticket ${prize ? "torn" : ""}" data-act="board-pick" data-id="${b.id}" data-val="${slot}" data-ticket="${active?.id || ""}" ${ready && !prize ? "" : "disabled"} aria-label="${slot}번 ${prize ? "당첨 완료" : "복권"}">${prize ? `<img src="${prize.photo}" alt=""><small>${slot}번 완료</small>` : `<b>${String(slot).padStart(2, "0")}</b>${I("spark", 13)}`}</button>`;
+   })
+   .join("")}</div>
+ <p class="hint">한 장당 굿즈 하나가 무작위로 정해져요. 앱에서 결제되거나 자동 배송되지 않아요.</p>
+ ${
+   b.closed
+     ? ""
+     : own
+       ? `<div class="host-queue"><h3>참여 신청 ${pending.length}건</h3>${pending.map((t) => `<div><strong>${esc(t.senderName)}</strong>${ticketButton("거절", "declined", b.id, t.id)}${b.available ? ticketButton("승인", "accepted", b.id, t.id) : "예약 완료"}</div>`).join("")}
+ ${waiting ? '<p class="hint">승인된 표가 모두 사용되거나 취소되면 마감할 수 있어요.</p>' : ticketButton("복권 마감", "close", b.id)}</div>`
+       : active
+         ? `<div class="draw-tools"><b>${ready ? "뽑기 가능 · 1장" : "방장의 승인을 기다리고 있어요"}</b>${ticketButton("신청 취소", "cancelled", b.id, active.id)}</div>`
+         : b.available
+           ? btn(
+               "한 장 신청하기",
+               "board-apply",
+               "btn primary wide",
+               "ticket",
+               `data-id="${b.id}"`,
+             )
+           : ""
+ }
+ </div><section><h3>경품 목록</h3>
+ <div class="prize-list">${b.prizes
+   .map((p) => {
+     const t = p.slot && b.tickets.find((t) => t.slot === p.slot);
+     const winner =
+       t && own
+         ? esc(t.senderName) + " · "
+         : t && t.sender === meId
+           ? "내 당첨 · "
+           : "";
+     return `<div class="${p.slot ? "claimed" : ""}"><img src="${p.photo}" alt=""><span>${esc(p.name)}<small>${p.slot ? winner + p.slot + "번 당첨 완료" : b.closed ? "미추첨" : "남아 있어요"}</small></span>${p.slot ? I("check", 20) : ""}</div>`;
+   })
+   .join("")}</div></section></div></section>`;
+}
+function newBoard() {
+  if (!s.user) return authNeeded(newBoard);
+  if (!sampling() && !s.user.public)
+    return modal(
+      "전시룸 공개가 필요해요",
+      '<p class="form-intro">다른 사람이 복권판과 굿즈를 볼 수 있도록 전시룸을 먼저 공개해 주세요.</p>' +
+        btn("전시룸 설정", "profile", "btn primary wide"),
+    );
+  const blocked = new Set(
+    s.requests
+      .filter((r) => ["pending", "accepted"].includes(r.status))
+      .map((r) => r.item),
+  );
+  const pool = s.items.filter((g) => !g.boardId && !blocked.has(g.id));
+  modal(
+    "도전 복권 만들기",
+    `<form id="board-form">
+ <label>복권 이름<input name="title" maxlength="48" required placeholder="예) 겨울 팝업 랜덤 키링"></label>
+ <label>1회 가격 (원)<input name="price" inputmode="numeric" type="number" min="0" max="99999999" required placeholder="예) 3500"></label>
+ <div><b>경품 선택 <output>0개</output></b><p class="hint">거래 중인 굿즈를 제외하고 2~60개를 골라 주세요. 굿즈 하나당 한 장씩 만들어져요.</p></div>
+ <div class="prize-choices">${pool.map((g) => `<label><input type="checkbox" name="items" value="${g.id}"><img src="${g.photo}" alt=""><span>${esc(g.name)}</span></label>`).join("")}</div>
+ ${pool.length < 2 ? '<p class="hint">선택 가능한 굿즈가 부족해요. 컬렉션에 굿즈를 먼저 등록해 주세요.</p>' : ""}
+ <p class="hint">${sampling() ? "샘플에서만 체험해요." : "가격은 안내용이며 앱에서 결제되지 않아요."} 경품은 다른 거래에 사용할 수 없어요. 마감하면 뽑히지 않은 굿즈만 다시 사용할 수 있어요.</p>
+ <p class="form-error" role="alert"></p><button type="submit" class="btn primary wide" disabled>복권판 열기</button></form>`,
+  );
+  const f = $("#board-form");
+  f.onchange = () => {
+    const n = f.querySelectorAll("input:checked").length;
+    f.querySelector("output").textContent = n + "개";
+    f.querySelector("button").disabled = n < 2 || n > 60;
+  };
+}
+async function createDraw(f, data) {
+  const { id } = await api("boards", "POST", {
+    title: data.title,
+    price: Number(data.price),
+    items: new FormData(f).getAll("items"),
+  });
+  close();
+  go("boards/" + id);
+}
+async function boardAction(a, el) {
+  const { id, val, ticket } = el.dataset;
+  const board = s.boards.find((b) => b.id === id);
+  switch (a) {
+    case "board-new":
+      return newBoard();
+    case "board-refresh":
+      return route();
+    case "board-role":
+      guestBoard = guestBoard === id ? "" : id;
+      render();
+      return;
+    case "board-apply":
+      if (!s.user) return authForm(false);
+      return confirmAction(
+        "한 장 신청할까요?",
+        board.title +
+          " · 1회 " +
+          money(board.price) +
+          "원\n방장이 승인하면 한 장을 뽑을 수 있어요. 앱에서 결제되지 않아요.",
+        "board-run",
+        id,
+        "apply",
+        "신청하기",
+      );
+    case "board-confirm": {
+      const prompts = {
+        accepted: ["한 장을 승인할까요?", "남은 한 칸을 신청자에게 배정해요."],
+        declined: ["신청을 거절할까요?", "신청자는 다시 신청할 수 있어요."],
+        cancelled: ["신청을 취소할까요?", "예약된 표가 있다면 반납돼요."],
+        close: [
+          "이 복권판을 마감할까요?",
+          "대기 중인 신청이 종료되고 미추첨 굿즈가 해제돼요. 다시 열 수 없어요.",
+        ],
+      };
+      return confirmAction(
+        ...prompts[val],
+        "board-run",
+        id,
+        val + ":" + ticket,
+        "확인",
+      );
+    }
+    case "board-pick":
+      return confirmAction(
+        val + "번을 뜯을까요?",
+        "승인된 한 장을 사용합니다. 뜯은 뒤에는 되돌릴 수 없어요.",
+        "board-run",
+        id,
+        "draw:" + ticket + ":" + val,
+        "한 장 뜯기",
+      );
+    case "board-run": {
+      const [action, key, slot] = val.split(":");
+      const guest = sampling() && guestBoard === id && s.page === "boards";
+      try {
+        await api("boards/" + id, "PATCH", {
+          action,
+          ticket: key,
+          slot: Number(slot),
+          guest,
+        });
+      } catch (error) {
+        close();
+        await route();
+        toast(error.message);
+        return;
+      }
+      close();
+      await route();
+      if (action === "draw") {
+        const prize = s.boards
+          .find((b) => b.id === id)
+          ?.prizes.find((p) => p.slot === Number(slot));
+        if (prize)
+          modal(
+            slot + "번 당첨",
+            `<section class="win"><div class="reveal"><img src="${prize.photo}" alt=""><div aria-hidden="true">${I("ticket", 36)}${slot}번</div></div><h3>${esc(prize.name)}</h3><p>신청함에서도 당첨 결과를 볼 수 있어요.</p>${btn("확인", "close", "btn primary wide")}</section>`,
+          );
+      } else
+        toast(
+          {
+            accepted: "한 장을 승인했어요.",
+            apply: "방장에게 신청을 보냈어요.",
+            declined: "신청을 거절했어요.",
+            cancelled: "신청을 취소했어요.",
+            close: "복권판을 마감했어요.",
+          }[action],
+        );
+    }
+  }
+}
+
 async function boot() {
   try {
     s.user = (await api("me")).user;

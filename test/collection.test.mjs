@@ -229,4 +229,83 @@ test("계정 간 공개 전시, 권한, 사진, 구매·교환 신청과 영구 
   assert.equal(login.status, 200);
   assert.equal((await call(getId, login.cookie, "DELETE")).status, 200);
   assert.equal((await call("requests", b.cookie)).data.length, 0);
+
+  // Two reservations and a race for the same ticket number.
+  await call("profile", login.cookie, "PATCH", profile);
+  const c = await register("second");
+  const d = await register("third");
+  const host = login.cookie;
+  const prizes = [];
+  for (const name of ["키링", "포카"])
+    prizes.push(
+      (await call("goods", host, "POST", { ...goods, name })).data.id,
+    );
+  const input = { title: "랜덤 굿즈", price: 3000, items: prizes };
+  const make = (who, items = prizes) =>
+    call("boards", who, "POST", { ...input, items });
+  assert.equal((await make(host, [prizes[0], prizes[0]])).status, 400);
+  assert.equal((await make(b.cookie)).status, 403);
+  const board = await make(host);
+  assert.equal(board.status, 200);
+  const key = board.data.id;
+  const play = (who, action, ticket, slot) =>
+    call("boards/" + key, who, "PATCH", { action, ticket, slot });
+  assert.equal((await make(host)).status, 409);
+  assert.equal((await call("goods/" + prizes[0], host, "DELETE")).status, 409);
+  assert.equal(
+    (
+      await call("requests", b.cookie, "POST", {
+        item: prizes[0],
+        kind: "sell",
+        message: "구매",
+      })
+    ).status,
+    409,
+  );
+  assert.equal((await play(host, "apply")).status, 403);
+  const tickets = [];
+  for (const user of [b, c, d]) {
+    assert.equal((await play(user.cookie, "apply")).status, 200);
+    assert.equal((await play(user.cookie, "apply")).status, 409);
+    const req = (await call("requests", user.cookie)).data[0];
+    assert.equal(req.kind, "draw");
+    tickets.push(req.id);
+    assert.equal((await play(user.cookie, "draw", req.id, 1)).status, 403);
+    assert.equal((await play(user.cookie, "accepted", req.id)).status, 403);
+  }
+  for (const id of tickets.slice(0, 2))
+    assert.equal((await play(host, "accepted", id)).status, 200);
+  assert.equal((await play(host, "accepted", tickets[2])).status, 409);
+  assert.equal((await play(host, "close")).status, 409);
+  const list = (await call("boards")).data[0];
+  assert.deepEqual(list.tickets, []);
+  assert.equal(list.available, 0);
+  assert.equal(list.prizes[0].note, undefined);
+  assert.equal(list.prizes[0].price, undefined);
+  assert.equal((await play(b.cookie, "draw", tickets[1], 1)).status, 403);
+  const race = await Promise.all([
+    play(b.cookie, "draw", tickets[0], 1),
+    play(c.cookie, "draw", tickets[1], 1),
+  ]);
+  assert.deepEqual(race.map((r) => r.status).sort(), [200, 409]);
+  const winner = race[0].status === 200 ? 0 : 1;
+  const people = [b.cookie, c.cookie];
+  assert.equal(
+    (await play(people[winner], "draw", tickets[winner], 2)).status,
+    403,
+  );
+  await stop();
+  await start();
+  assert.equal(
+    (await play(people[1 - winner], "draw", tickets[1 - winner], 2)).status,
+    200,
+  );
+  const done = (await call("boards", host)).data[0];
+  assert.equal(done.closed, true);
+  assert.deepEqual(done.prizes.map((p) => p.slot).sort(), [1, 2]);
+  assert.equal(done.tickets.filter((t) => t.status === "drawn").length, 2);
+  assert.equal((await call("requests", d.cookie)).data[0].status, "declined");
+  assert.equal((await play(d.cookie, "apply")).status, 409);
+  await call("profile", host, "PATCH", { ...profile, public: false });
+  assert.deepEqual((await call("boards", c.cookie)).data, []);
 });

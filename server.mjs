@@ -1,6 +1,7 @@
 import http from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
+  randomInt,
   randomBytes,
   randomUUID,
   scrypt,
@@ -12,6 +13,12 @@ import { mkdirSync, createReadStream, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { categories, accessLabels, backdrops } from "./public/catalog.js";
+import {
+  createBoard,
+  updateBoard,
+  viewBoard,
+  ticketRequests,
+} from "./public/lottery.js";
 
 const hashPassword = promisify(scrypt);
 const root = fileURLToPath(new URL("./public/", import.meta.url));
@@ -26,6 +33,8 @@ CREATE TABLE IF NOT EXISTS goods(id TEXT PRIMARY KEY,owner TEXT REFERENCES users
 CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES users,kind TEXT NOT NULL,name TEXT NOT NULL,category TEXT NOT NULL,series TEXT NOT NULL,price INTEGER NOT NULL,date TEXT NOT NULL,note TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS entries_owner ON entries(owner);
 CREATE INDEX IF NOT EXISTS goods_owner ON goods(owner);
+CREATE TABLE IF NOT EXISTS boards(id TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES users,details TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS board_goods(item TEXT PRIMARY KEY REFERENCES goods ON DELETE CASCADE, board TEXT NOT NULL REFERENCES boards, drawn INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,item TEXT REFERENCES goods ON DELETE CASCADE,sender TEXT REFERENCES users,kind TEXT,message TEXT,status TEXT DEFAULT 'pending',created TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS open_request ON requests(item,sender,kind) WHERE status='pending';`);
 const one = (sql, ...args) => db.prepare(sql).get(...args);
@@ -66,12 +75,15 @@ function validatedDate(b) {
 }
 function items(owner, personal) {
   return all(
-    "SELECT id,name,category,series,price,date,mode,note,favorite,placement FROM goods WHERE owner=? ORDER BY date DESC,rowid DESC",
+    "SELECT g.id,g.name,g.category,g.series,g.price,g.date,g.mode,g.note,g.favorite,g.placement,b.board AS boardId,b.drawn FROM goods g LEFT JOIN board_goods b ON b.item=g.id WHERE g.owner=? ORDER BY g.date DESC,g.rowid DESC",
     owner,
   ).map((g) => {
     const { id, name, category, series, mode } = g;
     return {
       ...(personal ? g : { id, name, category, series, mode }),
+      ...(g.boardId
+        ? { boardId: g.boardId, drawn: !!g.drawn, mode: "keep" }
+        : {}),
       photo: "/api/photos/" + id,
       favorite: personal && !!g.favorite,
       placement: JSON.parse(g.placement),
@@ -173,6 +185,24 @@ function transaction(fn) {
     throw e;
   }
 }
+function visibleBoards(user) {
+  const rows = all(
+    `SELECT b.details,u.name FROM boards b JOIN users u ON u.id=b.owner
+    WHERE u.public=1 OR b.owner=? ORDER BY b.rowid DESC`,
+    user?.id || "",
+  );
+  return rows.map((row) =>
+    viewBoard(
+      JSON.parse(row.details),
+      user,
+      row.name,
+      (id) => "/api/photos/" + id,
+    ),
+  );
+}
+function locked(id) {
+  return one("SELECT drawn FROM board_goods WHERE item=?", id);
+}
 async function api(req, res, url) {
   const p = url.pathname,
     m = req.method,
@@ -257,7 +287,64 @@ async function api(req, res, url) {
     res.end(Buffer.from(g.photo));
     return;
   }
+  if (p === "/api/boards" && m === "GET") return visibleBoards(u);
   if (!u) fail(401, "로그인이 필요합니다.");
+  if (p === "/api/boards" && m === "POST") {
+    const b = await body(req);
+    let board;
+    transaction(() => {
+      if (!one("SELECT 1 FROM users WHERE id=? AND public=1", u.id))
+        fail(403, "전시룸을 공개한 뒤 복권을 열어 주세요.");
+      const available = all(
+        `SELECT id,name FROM goods g WHERE owner=?
+        AND NOT EXISTS (SELECT 1 FROM board_goods WHERE item=g.id)
+        AND NOT EXISTS (SELECT 1 FROM requests WHERE item=g.id AND status IN ('pending','accepted'))`,
+        u.id,
+      );
+      board = createBoard(u, b, available);
+      run(
+        "INSERT INTO boards VALUES(?,?,?)",
+        board.id,
+        u.id,
+        JSON.stringify(board),
+      );
+      for (const prize of board.prizes)
+        run(
+          "INSERT INTO board_goods(item,board) VALUES(?,?)",
+          prize.id,
+          board.id,
+        );
+    });
+    return { id: board.id };
+  }
+  const boardId = p.match(/^\/api\/boards\/([\w-]+)$/)?.[1];
+  if (boardId && m === "PATCH") {
+    const b = await body(req);
+    transaction(() => {
+      const row = one(
+        `SELECT b.details FROM boards b JOIN users u ON u.id=b.owner
+        WHERE b.id=? AND (u.public=1 OR b.owner=?)`,
+        boardId,
+        u.id,
+      );
+      if (!row) fail(404, "공개된 복권판을 찾을 수 없어요.");
+      const board = JSON.parse(row.details);
+      updateBoard(board, u, b, randomInt);
+      if (b.action === "draw") {
+        const prize = board.prizes.find((p) => p.slot === b.slot);
+        run("UPDATE board_goods SET drawn=1 WHERE item=?", prize.id);
+        run("UPDATE goods SET mode='keep' WHERE id=?", prize.id);
+      }
+      if (board.closed)
+        run("DELETE FROM board_goods WHERE board=? AND drawn=0", boardId);
+      run(
+        "UPDATE boards SET details=? WHERE id=?",
+        JSON.stringify(board),
+        boardId,
+      );
+    });
+    return { id: boardId };
+  }
   if (p === "/api/goods" && m === "GET") return items(u.id, true);
   if (p === "/api/ledger" && m === "GET") {
     return {
@@ -356,6 +443,7 @@ async function api(req, res, url) {
     if (id && !one("SELECT id FROM goods WHERE id=? AND owner=?", id, u.id))
       fail(404, "굿즈를 찾을 수 없습니다.");
     if (m === "DELETE") {
+      if (locked(id)) fail(409, "복권 경품으로 등록된 굿즈예요.");
       run("DELETE FROM goods WHERE id=?", id);
       return {};
     }
@@ -366,6 +454,7 @@ async function api(req, res, url) {
       run("UPDATE goods SET favorite=? WHERE id=?", +b.favorite, id);
       return {};
     }
+    if (id && locked(id)) fail(409, "복권 경품은 수정할 수 없어요.");
     const date = validatedDate(b);
     const vals = [
       str(b.name, 80, true),
@@ -411,7 +500,9 @@ async function api(req, res, url) {
       `SELECT r.*,g.name AS goodsName,g.owner,u.name AS senderName,o.name AS ownerName FROM requests r JOIN goods g ON r.item=g.id JOIN users u ON r.sender=u.id JOIN users o ON g.owner=o.id WHERE g.owner=? OR r.sender=? ORDER BY r.rowid DESC`,
       u.id,
       u.id,
-    );
+    )
+      .concat(visibleBoards(u).flatMap(ticketRequests))
+      .sort((a, b) => b.created.localeCompare(a.created));
   if (p === "/api/requests" && m === "POST") {
     const b = await body(req),
       kind = choice(b.kind, ["sell", "trade"]);
@@ -419,7 +510,12 @@ async function api(req, res, url) {
       "SELECT g.* FROM goods g JOIN users u ON g.owner=u.id WHERE g.id=? AND u.public=1",
       str(b.item, 80, true),
     );
-    if (!g || g.owner === u.id || ![kind, "both"].includes(g.mode))
+    if (
+      !g ||
+      locked(g.id) ||
+      g.owner === u.id ||
+      ![kind, "both"].includes(g.mode)
+    )
       fail(409, "현재 신청할 수 없는 굿즈입니다.");
     if (
       one(
@@ -461,6 +557,7 @@ const mime = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".jpg": "image/jpeg",
+  ".png": "image/png",
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
   ".ttf": "font/ttf",
