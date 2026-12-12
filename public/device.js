@@ -6,13 +6,19 @@ const initialProfile = {
   theme: "ribbon",
 };
 const database = new Promise((resolve, reject) => {
-  const open = indexedDB.open("my-goods-device", 1);
+  const open = indexedDB.open("my-goods-device", 2);
   open.onupgradeneeded = () => {
     const db = open.result;
-    db.createObjectStore("goods", { keyPath: "id" });
-    db.createObjectStore("settings");
+    if (!db.objectStoreNames.contains("goods"))
+      db.createObjectStore("goods", { keyPath: "id" });
+    if (!db.objectStoreNames.contains("settings"))
+      db.createObjectStore("settings");
+    db.createObjectStore("entries", { keyPath: "id" });
   };
-  open.onsuccess = () => resolve(open.result);
+  open.onsuccess = () => {
+    open.result.onversionchange = () => open.result.close();
+    resolve(open.result);
+  };
   open.onerror = () => reject(open.error);
 });
 
@@ -20,14 +26,18 @@ async function transaction(name, mode, fn) {
   const db = await database;
   return new Promise((resolve, reject) => {
     const tx = db.transaction(name, mode);
-    const store = tx.objectStore(name);
+    const store = tx.objectStore(Array.isArray(name) ? name[0] : name);
     let value;
     tx.oncomplete = () => resolve(value);
     tx.onabort = () =>
       reject(new Error("기기에 저장하지 못했어요. 저장 공간을 확인해 주세요."));
-    fn(store, (result) => {
-      value = result;
-    });
+    fn(
+      store,
+      (result) => {
+        value = result;
+      },
+      tx,
+    );
   });
 }
 
@@ -54,6 +64,54 @@ export async function deviceApi(path, method, data) {
     });
   }
   if (path === "requests" || path === "rooms") return [];
+  if (path === "ledger" && method === "GET") {
+    return transaction(
+      ["goods", "entries"],
+      "readonly",
+      (goods, finish, tx) => {
+        const items = goods.getAll();
+        const entries = tx.objectStore("entries").getAll();
+        entries.onsuccess = () => {
+          const newest = (a, b) =>
+            b.date.localeCompare(a.date) || b.created - a.created;
+          finish({
+            items: items.result.sort(newest),
+            entries: entries.result.sort(newest),
+          });
+        };
+      },
+    );
+  }
+  if (path === "entries" || path.startsWith("entries/")) {
+    const id = path === "entries" ? data.id : path.slice(8);
+    return transaction(
+      ["entries", "goods"],
+      "readwrite",
+      (store, finish, tx) => {
+        if (method === "POST") {
+          const checked = tx.objectStore("goods").getKey(id);
+          checked.onsuccess = () => {
+            if (checked.result) {
+              tx.abort();
+              return;
+            }
+            store.add({ ...data, created: Date.now() });
+          };
+        } else {
+          const read = store.get(id);
+          read.onsuccess = () => {
+            if (!read.result) {
+              tx.abort();
+              return;
+            }
+            if (method === "DELETE") store.delete(id);
+            else store.put({ ...read.result, ...data, id });
+          };
+        }
+        finish({ id });
+      },
+    );
+  }
   if (path === "goods" && method === "GET") {
     return transaction("goods", "readonly", (store, finish) => {
       const read = store.getAll();
@@ -77,18 +135,35 @@ export async function deviceApi(path, method, data) {
     });
   }
   if (path === "goods" && method === "POST") {
-    const id = crypto.randomUUID();
-    if (!data.name.trim()) throw new Error("굿즈 이름을 입력해 주세요.");
-    return transaction("goods", "readwrite", (store, finish) => {
-      store.add({
-        ...data,
-        id,
-        created: Date.now(),
-        favorite: false,
-        placement: null,
-      });
-      finish({ id });
-    });
+    const { purchaseId, ...details } = data;
+    const id = purchaseId || crypto.randomUUID();
+    if (!details.name.trim() || !details.photo)
+      throw new Error("이름과 사진을 입력해 주세요.");
+    return transaction(
+      ["goods", "entries"],
+      "readwrite",
+      (goods, finish, tx) => {
+        if (purchaseId) {
+          const entries = tx.objectStore("entries");
+          const read = entries.get(id);
+          read.onsuccess = () => {
+            if (read.result?.kind !== "expense") {
+              tx.abort();
+              return;
+            }
+            entries.delete(id);
+          };
+        }
+        goods.add({
+          ...details,
+          id,
+          created: Date.now(),
+          favorite: false,
+          placement: null,
+        });
+        finish({ id });
+      },
+    );
   }
   if (path.startsWith("goods/")) {
     const id = path.slice(6);

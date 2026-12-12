@@ -23,6 +23,8 @@ db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,name TEXT,roomName TEXT,theme TEXT DEFAULT 'ribbon',public INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,owner TEXT REFERENCES users,expires INTEGER);
 CREATE TABLE IF NOT EXISTS goods(id TEXT PRIMARY KEY,owner TEXT REFERENCES users,name TEXT,category TEXT,series TEXT,price INTEGER,date TEXT,mode TEXT,note TEXT,favorite INTEGER,photo BLOB,placement TEXT);
+CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES users,kind TEXT NOT NULL,name TEXT NOT NULL,category TEXT NOT NULL,series TEXT NOT NULL,price INTEGER NOT NULL,date TEXT NOT NULL,note TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS entries_owner ON entries(owner);
 CREATE INDEX IF NOT EXISTS goods_owner ON goods(owner);
 CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,item TEXT REFERENCES goods ON DELETE CASCADE,sender TEXT REFERENCES users,kind TEXT,message TEXT,status TEXT DEFAULT 'pending',created TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS open_request ON requests(item,sender,kind) WHERE status='pending';`);
@@ -48,6 +50,20 @@ const safeUser = (u) => ({
   theme: u.theme,
   public: !!u.public,
 });
+function validatedDate(b) {
+  const date = str(b.date, 10, true);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    Number.isNaN(Date.parse(date)) ||
+    new Date(date).toISOString().slice(0, 10) !== date ||
+    !Number.isSafeInteger(b.price) ||
+    b.price < 0 ||
+    b.price > 9999999999
+  )
+    fail(400, "구매일과 가격을 확인해 주세요.");
+
+  return date;
+}
 function items(owner, personal) {
   return all(
     "SELECT id,name,category,series,price,date,mode,note,favorite,placement FROM goods WHERE owner=? ORDER BY date DESC,rowid DESC",
@@ -220,7 +236,11 @@ async function api(req, res, url) {
             FILTER (WHERE g.placement IS NOT NULL) AS pieces
         FROM users u LEFT JOIN goods g ON g.owner=u.id
         WHERE u.public=1 GROUP BY u.id ORDER BY u.rowid DESC`,
-    ).map((r) => ({ ...safeUser(r), count: r.count, pieces: JSON.parse(r.pieces) }));
+    ).map((r) => ({
+      ...safeUser(r),
+      count: r.count,
+      pieces: JSON.parse(r.pieces),
+    }));
   if (p.startsWith("/api/rooms/") && m === "GET") {
     const r = one("SELECT * FROM users WHERE id=? AND public=1", p.slice(11));
     if (!r) fail(404, "공개된 방을 찾을 수 없습니다.");
@@ -239,6 +259,63 @@ async function api(req, res, url) {
   }
   if (!u) fail(401, "로그인이 필요합니다.");
   if (p === "/api/goods" && m === "GET") return items(u.id, true);
+  if (p === "/api/ledger" && m === "GET") {
+    return {
+      items: items(u.id, true),
+      entries: all(
+        "SELECT id,kind,name,category,series,price,date,note FROM entries WHERE owner=? ORDER BY date DESC,rowid DESC",
+        u.id,
+      ),
+    };
+  }
+  const entryId = p.match(/^\/api\/entries\/([\w-]+)$/)?.[1];
+  if (entryId && m === "DELETE") {
+    if (
+      !run("DELETE FROM entries WHERE owner=? AND id=?", u.id, entryId).changes
+    )
+      fail(404, "이미 삭제되었거나 컬렉션에 등록된 내역이에요.");
+    return {};
+  }
+  if ((p === "/api/entries" && m === "POST") || (entryId && m === "PUT")) {
+    const b = await body(req);
+    const date = validatedDate(b);
+    const kind = choice(b.kind, ["expense", "income"]);
+    const values = [
+      kind,
+      str(b.name, 80, true),
+      choice(b.category, categories),
+      str(b.series, 80),
+      b.price,
+      date,
+      str(b.note, 2000),
+    ];
+    const key = entryId || str(b.id, 36, true);
+    if (!/^[a-f0-9-]{36}$/.test(key)) fail(400, "내역 번호가 올바르지 않아요.");
+    if (entryId) {
+      if (
+        !run(
+          "UPDATE entries SET kind=?,name=?,category=?,series=?,price=?,date=?,note=? WHERE owner=? AND id=?",
+          ...values,
+          u.id,
+          key,
+        ).changes
+      )
+        fail(409, "이미 삭제되었거나 컬렉션에 등록된 내역이에요.");
+    } else {
+      if (
+        one("SELECT id FROM goods WHERE id=?", key) ||
+        one("SELECT id FROM entries WHERE id=?", key)
+      )
+        fail(409, "이미 저장한 내역이에요. 새로고침해 주세요.");
+      run(
+        "INSERT INTO entries(kind,name,category,series,price,date,note,owner,id) VALUES(?,?,?,?,?,?,?,?,?)",
+        ...values,
+        u.id,
+        key,
+      );
+    }
+    return { id: key };
+  }
   if (p === "/api/profile" && m === "PATCH") {
     const b = await body(req);
     if (typeof b.public !== "boolean") fail(400, "공개 설정을 확인해 주세요.");
@@ -289,16 +366,7 @@ async function api(req, res, url) {
       run("UPDATE goods SET favorite=? WHERE id=?", +b.favorite, id);
       return {};
     }
-    const date = str(b.date, 10, true);
-    if (
-      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-      Number.isNaN(Date.parse(date)) ||
-      new Date(date).toISOString().slice(0, 10) !== date ||
-      !Number.isSafeInteger(b.price) ||
-      b.price < 0 ||
-      b.price > 9999999999
-    )
-      fail(400, "구매일과 가격을 확인해 주세요.");
+    const date = validatedDate(b);
     const vals = [
       str(b.name, 80, true),
       choice(b.category, categories),
@@ -308,7 +376,8 @@ async function api(req, res, url) {
       choice(b.mode, Object.keys(accessLabels)),
       str(b.note, 2000),
     ];
-    const key = id || randomUUID();
+    const purchaseId = !id && b.purchaseId ? str(b.purchaseId, 36, true) : null;
+    const key = id || purchaseId || randomUUID();
     if (id)
       run(
         "UPDATE goods SET name=?,category=?,series=?,price=?,date=?,mode=?,note=?,photo=COALESCE(?,photo) WHERE id=?",
@@ -317,13 +386,24 @@ async function api(req, res, url) {
         id,
       );
     else
-      run(
-        "INSERT INTO goods(name,category,series,price,date,mode,note,photo,id,owner,favorite) VALUES(?,?,?,?,?,?,?,?,?,?,0)",
-        ...vals,
-        photo(b.photo),
-        key,
-        u.id,
-      );
+      transaction(() => {
+        if (
+          purchaseId &&
+          !run(
+            "DELETE FROM entries WHERE owner=? AND id=? AND kind='expense'",
+            u.id,
+            purchaseId,
+          ).changes
+        )
+          fail(409, "이미 처리했거나 구매 내역을 찾을 수 없어요.");
+        run(
+          "INSERT INTO goods(name,category,series,price,date,mode,note,photo,id,owner,favorite) VALUES(?,?,?,?,?,?,?,?,?,?,0)",
+          ...vals,
+          photo(b.photo),
+          key,
+          u.id,
+        );
+      });
     return { id: key };
   }
   if (p === "/api/requests" && m === "GET")

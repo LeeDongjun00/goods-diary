@@ -68,6 +68,51 @@ test("계정 간 공개 전시, 권한, 사진, 구매·교환 신청과 영구 
     note: "개인 메모",
     photo,
   };
+
+  const entry = {
+    id: "1913b413-8b69-48e6-85f3-e2ab1e2385f2",
+    kind: "expense",
+    name: "기록 전용",
+    category: "포토카드",
+    series: "하루",
+    date: "2026-12-10",
+    price: 24500,
+    note: "비공개",
+  };
+  const entryPath = "entries/" + entry.id;
+  assert.equal((await call("entries", a.cookie, "POST", entry)).status, 200);
+  assert.equal((await call("entries", a.cookie, "POST", entry)).status, 409);
+  assert.equal((await call("ledger", b.cookie)).data.entries.length, 0);
+  assert.equal((await call(entryPath, b.cookie, "DELETE")).status, 404);
+  assert.equal((await call("goods", a.cookie)).data.length, 0);
+  const fromEntry = { ...goods, purchaseId: entry.id };
+  assert.equal((await call("goods", b.cookie, "POST", fromEntry)).status, 409);
+  assert.equal(
+    (await call("goods", a.cookie, "POST", { ...fromEntry, photo: null }))
+      .status,
+    400,
+  );
+  assert.equal((await call("ledger", a.cookie)).data.entries[0].price, 24500);
+  assert.equal(
+    (await call(entryPath, a.cookie, "PUT", { ...entry, kind: "income" }))
+      .status,
+    200,
+  );
+  assert.equal((await call("goods", a.cookie, "POST", fromEntry)).status, 409);
+  assert.equal((await call(entryPath, a.cookie, "PUT", entry)).status, 200);
+  const results = await Promise.all([
+    call("goods", a.cookie, "POST", fromEntry),
+    call("goods", a.cookie, "POST", fromEntry),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  const afterCollect = (await call("ledger", a.cookie)).data;
+  assert.equal(afterCollect.entries.length, 0);
+  assert.equal(afterCollect.items.length, 1);
+  assert.equal(afterCollect.items[0].id, entry.id);
+  assert.equal(
+    (await call("goods/" + entry.id, a.cookie, "DELETE")).status,
+    200,
+  );
   const add = await call("goods", a.cookie, "POST", goods);
   assert.equal(add.status, 200);
   const id = add.data.id;

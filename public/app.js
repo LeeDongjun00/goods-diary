@@ -48,6 +48,7 @@ const statusNames = {
 const s = {
   user: null,
   items: [],
+  entries: [],
   requests: [],
   rooms: [],
   visit: null,
@@ -91,10 +92,17 @@ async function personal() {
   await loadWallpapers();
   if (!s.user) {
     s.items = demoItems;
+    s.entries = [];
     s.requests = [];
     return;
   }
-  [s.items, s.requests] = await Promise.all([api("goods"), api("requests")]);
+  const [ledger, requests] = await Promise.all([
+    api("ledger"),
+    api("requests"),
+  ]);
+  s.items = ledger.items;
+  s.entries = ledger.entries;
+  s.requests = requests;
 }
 function toast(message) {
   $("#toast").textContent = message;
@@ -572,13 +580,204 @@ const colors = [
   "#e47747",
   "#676395",
 ];
+
+function ledgerRow(record) {
+  const { id, name, date, category, price, kind, photo } = record;
+  const income = kind === "income";
+  const action = photo ? "detail" : income ? "edit-entry" : "collect-entry";
+  const marker = photo
+    ? `<img src="${photo}" alt="">`
+    : `<i class="ledger-symbol">${I(income ? "wallet" : "book", 21)}</i>`;
+  const status = income ? "수입" : photo ? "소장 중" : "컬렉션 등록";
+  return `<div class="record ${income ? "income" : ""}">
+    <button type="button" class="record-body" data-act="${action}" data-id="${id}">
+      ${marker}<span class="record-label"><b>${esc(name)}</b><small>${dotted(date)} · ${esc(category)}</small></span>
+      <span class="record-amount"><strong>${income ? "+" : ""}${money(price)}원</strong>
+      <small class="${!photo && !income ? "collect-link" : ""}">${status}${!photo && !income ? I("right", 12) : ""}</small></span>
+    </button>
+    ${!photo && !income ? ib("구매 기록 수정", "edit-entry", "edit", `data-id="${id}"`) : I("right", 16)}
+  </div>`;
+}
+function newEntryKey() {
+  // Non-HTTPS LAN previews support getRandomValues but not randomUUID.
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(18)), (n) =>
+    n.toString(16).padStart(2, "0"),
+  ).join("");
+}
+function entryForm(record = null, defaults = {}) {
+  const kind = record?.kind || defaults.kind || "expense";
+  const date =
+    record?.date ||
+    defaults.date ||
+    (s.month === "all" || today().startsWith(s.month)
+      ? today()
+      : s.month + "-01");
+  const suggestions = [
+    ...new Set([...s.items, ...s.entries].map((g) => g.series).filter(Boolean)),
+  ];
+  const keys = [
+    "1",
+    "2",
+    "3",
+    "⌫",
+    "4",
+    "5",
+    "6",
+    "±",
+    "7",
+    "8",
+    "9",
+    "C",
+    "00",
+    "0",
+    "000",
+    "완료",
+  ];
+  const keyLabels = {
+    "⌫": "한 자리 지우기",
+    "±": "수입과 지출 전환",
+    C: "금액 초기화",
+    완료: "금액 입력 완료",
+  };
+  modal(
+    record ? "내역 수정" : "가계부 등록",
+    `<form id="entry-form" data-id="${record?.id || ""}" data-key="${record?.id || newEntryKey()}" data-kind="${kind}">
+    <div class="entry-amount">
+      <div class="kind-tabs" role="group" aria-label="내역 종류">
+       ${[
+         ["income", "수입"],
+         ["expense", "지출"],
+       ]
+         .map(([value, label]) =>
+           btn(
+             label,
+             "entry-kind",
+             "kind",
+             "",
+             "data-val=" + value + ` aria-pressed="${kind === value}"`,
+           ),
+         )
+         .join("")}
+      </div>
+      <label class="amount-field"><span>금액</span><input name="price" aria-label="금액" type="text" inputmode="none" autocomplete="off" placeholder="0" value="${record ? money(record.price) : ""}" required><b>원</b></label>
+      <div class="amount-pad">${keys.map((k) => btn(k, "pad", "pad-key", "", "data-val=" + k + ` aria-label="${keyLabels[k] || k}"`)).join("")}</div>
+    </div>
+    <div class="entry-info">
+      <div class="form-cols"><label>날짜<input name="date" type="date" value="${date}" required></label>
+       <label>분류${pick(
+         "분류",
+         categories.map((c) => [c, c]),
+         record?.category || defaults.category || "기타",
+         'name="category"',
+       )}</label></div>
+      <label>내용<input name="name" maxlength="80" required value="${esc(record?.name)}" placeholder="${kind === "expense" ? "예) 콘서트 한정 포토카드" : "예) 키링 판매금"}"></label>
+      <label>작품 · 그룹 · 멤버<input name="series" list="entry-series" maxlength="80" value="${esc(record?.series ?? defaults.series)}" placeholder="선택 입력"><datalist id="entry-series">${suggestions.map((x) => `<option value="${esc(x)}"></option>`).join("")}</datalist></label>
+      <label>메모<textarea name="note" rows="2" maxlength="2000" placeholder="구매처나 기억할 내용">${esc(record?.note)}</textarea></label>
+      <p class="entry-hint">${kind === "expense" ? "사진은 나중에 구매 내역에서 추가할 수 있어요." : "판매금과 환불금은 수입 내역에 모아 볼 수 있어요."}</p>
+    </div>
+    <div class="entry-footer"><p class="form-error" role="alert"></p><div class="actions">
+      <button class="btn primary" type="submit">저장</button>
+      ${record ? btn("삭제", "delete-entry", "btn danger", "", `data-id="${record.id}"`) : '<button class="btn" name="next" value="yes" type="submit">저장 후 계속</button>'}
+    </div></div></form>`,
+  );
+  const form = $("#entry-form");
+  form.elements.price.addEventListener("input", () => {
+    const raw = form.elements.price.value.replace(/\D/g, "").slice(0, 10);
+    form.elements.price.value = raw ? money(raw) : "";
+  });
+  form.addEventListener("focusin", (e) => {
+    if (e.target === form.elements.price) form.classList.remove("pad-folded");
+    else if (e.target.closest(".entry-info")) form.classList.add("pad-folded");
+  });
+  form.elements.price.addEventListener("click", () =>
+    form.classList.remove("pad-folded"),
+  );
+  form.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target === form.elements.price) {
+      e.preventDefault();
+      form.elements.name.focus();
+    }
+  });
+}
+function setKind(value) {
+  const form = $("#entry-form");
+  form.dataset.kind = value;
+  for (const tab of form.querySelectorAll(".kind"))
+    tab.setAttribute("aria-pressed", tab.dataset.val === value);
+  form.elements.name.placeholder =
+    value === "expense" ? "예) 콘서트 한정 포토카드" : "예) 키링 판매금";
+  form.querySelector(".entry-hint").textContent =
+    value === "expense"
+      ? "사진은 나중에 구매 내역에서 추가할 수 있어요."
+      : "판매금과 환불금은 수입 내역에 모아 볼 수 있어요.";
+}
+function enterAmount(key) {
+  const form = $("#entry-form"),
+    input = form.elements.price;
+  if (key === "완료") {
+    form.elements.name.focus();
+    return;
+  }
+  if (key === "±") {
+    setKind(form.dataset.kind === "income" ? "expense" : "income");
+    return;
+  }
+  let raw = input.value.replaceAll(",", "");
+  if (key === "C") raw = "";
+  else if (key === "⌫") raw = raw.slice(0, -1);
+  else if (raw.length + key.length <= 10) raw += key;
+  input.value = raw ? money(raw) : "";
+  form.querySelector(".form-error").textContent = "";
+}
+async function saveEntry(form, values, again) {
+  const price = Number(values.price.replaceAll(",", ""));
+  if (!Number.isSafeInteger(price) || price < 0 || price > 9999999999)
+    throw new Error("금액을 확인해 주세요.");
+  if (!values.name.trim()) throw new Error("내역의 내용을 입력해 주세요.");
+  const { id, key, kind } = form.dataset;
+  const data = {
+    ...values,
+    name: values.name.trim(),
+    series: values.series.trim(),
+    price,
+    kind,
+    id: key,
+  };
+  await api(id ? "entries/" + id : "entries", id ? "PUT" : "POST", data);
+  await personal();
+  if (s.month !== "all") s.month = values.date.slice(0, 7);
+  if (!form.isConnected || s.page !== "ledger" || !$("#dialog").open) {
+    render();
+    return;
+  }
+  render();
+  if (again) {
+    entryForm(null, data);
+    $("#dialog-title").textContent = "저장 완료 · 다음 내역";
+  } else {
+    close();
+    toast(
+      id
+        ? "내역을 수정했어요."
+        : kind === "expense"
+          ? "구매 내역에 저장했어요."
+          : "수입 내역에 저장했어요.",
+    );
+  }
+}
 function ledger() {
-  const months = [...new Set(s.items.map((g) => g.date.slice(0, 7)))]
+  const records = [...s.entries, ...s.items];
+  const months = [...new Set(records.map((g) => g.date.slice(0, 7)))]
     .sort()
     .reverse();
-  const gs = s.items
+  if (s.month !== "all" && !months.includes(s.month)) s.month = "all";
+  const period = records
     .filter((g) => s.month === "all" || g.date.startsWith(s.month))
     .sort((a, b) => b.date.localeCompare(a.date));
+  const gs = period.filter((g) => g.kind !== "income");
+  const incoming = period.filter((g) => g.kind === "income");
+  const income = incoming.reduce((sum, g) => sum + g.price, 0);
   const total = gs.reduce((a, g) => a + g.price, 0),
     groups = new Map();
   for (const g of gs) {
@@ -595,27 +794,24 @@ function ledger() {
   return (
     head(
       "굿즈 가계부",
-      "기록한 구매 금액을 분류별로 살펴보세요.",
-      pick(
-        "조회 기간",
-        [
-          ["all", "전체 기간"],
-          ...months.map((m) => [m, m.replace("-", "년 ") + "월"]),
-        ],
-        s.month,
-        'id="month"',
-      ),
+      "수입과 지출을 기록하고 구매 내역에서 굿즈를 등록해요.",
+      '<div class="ledger-actions">' +
+        pick(
+          "조회 기간",
+          [
+            ["all", "전체 기간"],
+            ...months.map((m) => [m, m.replace("-", "년 ") + "월"]),
+          ],
+          s.month,
+          'id="month"',
+        ) +
+        ib("가계부 내역 등록", "new-entry", "plus") +
+        "</div>",
     ) +
     stats([
       ["wallet", "구매 합계", money(total), "원", "peach"],
-      ["box", "구매 수량", money(gs.length), "개", "sage"],
-      [
-        "tag",
-        "평균 구매가",
-        money(gs.length ? Math.round(total / gs.length) : 0),
-        "원",
-        "rose",
-      ],
+      ["box", "수입 합계", money(income), "원", "sage"],
+      ["tag", "순지출", money(total - income), "원", "rose"],
     ]) +
     `<div class="panel"><div class="section-head"><h2>지출 분포</h2>${pick(
       "분석 기준",
@@ -625,8 +821,10 @@ function ledger() {
       ],
       s.group,
       'id="group"',
-    )}</div>${rows.length ? `<div class="breakdown"><div class="donut" style="background:${total ? "conic-gradient(" + stops.join(",") + ")" : "#e5e4db"}"><span><small>총 지출</small><b>${money(total)}원</b></span></div><div class="legend">${rows.map(([k, n], i) => `<div><i style="background:${colors[i % colors.length]}"></i><b>${esc(k)}</b><small>${total ? Math.round((n / total) * 100) : 0}%</small><strong>${money(n)}원</strong></div>`).join("")}</div></div>` : empty("wallet", "구매 기록이 없어요", "굿즈에 입력한 구매일과 금액이 이곳에 반영돼요.")}</div>
- <div class="section-head"><h2>구매 내역 <b>${gs.length}</b></h2></div><div class="panel transactions">${gs.map((g) => `<button data-act="detail" data-id="${g.id}"><img src="${g.photo}" alt=""><span><b>${esc(g.name)}</b><small>${dotted(g.date)} · ${esc(g.category)}</small></span><strong>${money(g.price)}원</strong></button>`).join("") || "<p>표시할 내역이 없습니다.</p>"}</div>`
+    )}</div>${rows.length ? `<div class="breakdown"><div class="donut" style="background:${total ? "conic-gradient(" + stops.join(",") + ")" : "#e5e4db"}"><span><small>총 지출</small><b>${money(total)}원</b></span></div><div class="legend">${rows.map(([k, n], i) => `<div><i style="background:${colors[i % colors.length]}"></i><b>${esc(k)}</b><small>${total ? Math.round((n / total) * 100) : 0}%</small><strong>${money(n)}원</strong></div>`).join("")}</div></div>` : empty("wallet", "구매 기록이 없어요", "위의 + 버튼으로 사진 없이 구매 내역을 남길 수 있어요.")}</div>
+  <div class="section-head"><h2>구매 내역 <b>${gs.length}</b></h2>${gs.length ? `<small>평균 ${money(Math.round(total / gs.length))}원</small>` : ""}</div>
+  <div class="panel transactions">${gs.map(ledgerRow).join("") || "<p>이 기간에 기록한 구매가 없어요.</p>"}</div>
+  ${incoming.length ? `<div class="section-head"><h2>수입 내역 <b>${incoming.length}</b></h2></div><div class="panel transactions">${incoming.map(ledgerRow).join("")}</div>` : ""}`
   );
 }
 function connectPanel(page) {
@@ -764,15 +962,16 @@ const today = () => {
 };
 function goodsForm(g, category) {
   photoDraft = null;
+  const collecting = g?.kind === "expense";
   modal(
-    g ? "굿즈 수정" : "굿즈 등록",
-    `<form id="goods-form" data-id="${g?.id || ""}"><div class="photo-upload"><div id="photo-preview">${g ? `<img src="${g.photo}" alt="등록된 사진">` : I("camera", 35)}</div><div><b>굿즈 사진</b><small>앨범에서 고르거나 바로 촬영해요.</small><div class="actions">${btn("사진 선택", "upload", "btn small")}${btn("촬영", "capture", "btn small", "camera")}</div></div><input hidden type="file" id="file" accept="image/*"><input hidden type="file" id="camera" capture="environment" accept="image/*"></div>
+    collecting ? "컬렉션 등록" : g ? "굿즈 수정" : "굿즈 등록",
+    `<form id="goods-form" data-id="${collecting ? "" : g?.id || ""}" data-purchase="${collecting ? g.id : ""}">${collecting ? `<div class="entry-source"><span>${I("wallet", 16)} 구매 기록을 불러왔어요.</span>${btn("기록 수정", "edit-entry", "text-btn", "edit", `data-id="${g.id}"`)}</div>` : ""}<div class="photo-upload"><div id="photo-preview">${g?.photo ? `<img src="${g.photo}" alt="등록된 사진">` : I("camera", 35)}</div><div><b>굿즈 사진</b><small>앨범에서 고르거나 바로 촬영해요.</small><div class="actions">${btn("사진 선택", "upload", "btn small")}${btn("촬영", "capture", "btn small", "camera")}</div></div><input hidden type="file" id="file" accept="image/*"><input hidden type="file" id="camera" capture="environment" accept="image/*"></div>
  <label>굿즈 이름<input name="name" value="${esc(g?.name)}" placeholder="예) 첫 팬미팅 한정 포토카드" required maxlength="80"></label><div class="form-cols"><label>카테고리${pick(
    "카테고리",
    categories.map((c) => [c, c]),
    g?.category || category || categories[0],
    'name="category"',
- )}</label><label>작품 · 그룹 · 멤버<input name="series" value="${esc(g?.series)}" maxlength="80" list="series-options" placeholder="선택 입력"><datalist id="series-options">${[...new Set(s.items.map((g) => g.series).filter(Boolean))].map((name) => `<option value="${esc(name)}"></option>`).join("")}</datalist></label></div><div class="form-cols"><label>구매일<input type="date" name="date" value="${g?.date || today()}" required></label><label>구매 가격 (원)<input type="number" inputmode="numeric" name="price" min="0" max="9999999999" step="1" value="${g?.price ?? ""}" required placeholder="0"></label></div>${onDevice ? '<input type="hidden" name="mode" value="keep">' : `<label>거래 상태${pick("거래 상태", Object.entries(accessLabels), g?.mode || "keep", 'name="mode"')}</label>`}<label>나만의 메모<textarea name="note" rows="2" maxlength="2000" placeholder="구매처나 기억하고 싶은 이야기를 적어 주세요.">${esc(g?.note)}</textarea></label><p class="form-error" role="alert"></p><button class="btn primary wide">${g ? "수정 저장" : "굿즈 등록하기"}</button></form>`,
+ )}</label><label>작품 · 그룹 · 멤버<input name="series" value="${esc(g?.series)}" maxlength="80" list="series-options" placeholder="선택 입력"><datalist id="series-options">${[...new Set(s.items.map((g) => g.series).filter(Boolean))].map((name) => `<option value="${esc(name)}"></option>`).join("")}</datalist></label></div><div class="form-cols"><label>구매일<input type="date" name="date" value="${g?.date || today()}" required></label><label>구매 가격 (원)<input type="number" inputmode="numeric" name="price" min="0" max="9999999999" step="1" value="${g?.price ?? ""}" required placeholder="0"></label></div>${onDevice ? '<input type="hidden" name="mode" value="keep">' : `<label>거래 상태${pick("거래 상태", Object.entries(accessLabels), g?.mode || "keep", 'name="mode"')}</label>`}<label>나만의 메모<textarea name="note" rows="2" maxlength="2000" placeholder="구매처나 기억하고 싶은 이야기를 적어 주세요.">${esc(g?.note)}</textarea></label><p class="form-error" role="alert"></p><button class="btn primary wide">${collecting ? "컬렉션에 등록" : g ? "수정 저장" : "굿즈 등록하기"}</button></form>`,
   );
 }
 async function readPhoto(file) {
@@ -997,6 +1196,37 @@ async function action(a, el) {
       go("home");
       toast("로그아웃했어요.");
       return;
+    case "new-entry":
+      return authNeeded(() => entryForm());
+    case "edit-entry":
+      entryForm(s.entries.find((e) => e.id === id));
+      return;
+    case "entry-kind":
+      setKind(val);
+      return;
+    case "pad":
+      enterAmount(val);
+      return;
+    case "collect-entry":
+      goodsForm(s.entries.find((e) => e.id === id && e.kind === "expense"));
+      return;
+    case "delete-entry":
+      confirmAction(
+        "기록을 삭제할까요?",
+        "가계부 합계에서도 이 기록이 빠져요.",
+        "delete-entry-now",
+        id,
+        "",
+        "삭제하기",
+      );
+      return;
+    case "delete-entry-now":
+      await api("entries/" + id, "DELETE");
+      await personal();
+      close();
+      render();
+      toast("기록을 삭제했어요.");
+      return;
     case "add":
       return authNeeded(() => goodsForm());
     case "edit":
@@ -1161,7 +1391,12 @@ document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const b = Object.fromEntries(new FormData(f));
   const submit = e.submitter;
-  if (submit) submit.disabled = true;
+  if (f.dataset.saving) return;
+  f.dataset.saving = "true";
+  const saveButtons = f.querySelectorAll(
+    "button[type=submit],button:not([type])",
+  );
+  saveButtons.forEach((button) => (button.disabled = true));
   const err = f.querySelector(".form-error");
   if (err) err.textContent = "";
   try {
@@ -1182,12 +1417,17 @@ document.addEventListener("submit", async (e) => {
       const fn = nextAfterAuth;
       nextAfterAuth = null;
       if (fn) await fn();
+    } else if (f.id === "entry-form") {
+      await saveEntry(f, b, submit?.name === "next");
     } else if (f.id === "goods-form") {
       b.price = Number(b.price);
       if (photoDraft) b.photo = photoDraft;
       const id = f.dataset.id;
+      if (f.dataset.purchase) b.purchaseId = f.dataset.purchase;
       if (!id && !b.photo) throw new Error("저장할 굿즈 사진을 선택해 주세요.");
       await api(id ? "goods/" + id : "goods", id ? "PUT" : "POST", b);
+      if (s.page === "ledger" && s.month !== "all")
+        s.month = b.date.slice(0, 7);
       await personal();
       close();
       s.filter = "전체";
@@ -1224,7 +1464,8 @@ document.addEventListener("submit", async (e) => {
     if (err) err.textContent = x.message;
     else toast(x.message);
   } finally {
-    if (submit) submit.disabled = false;
+    delete f.dataset.saving;
+    saveButtons.forEach((button) => (button.disabled = false));
   }
 });
 document.addEventListener("input", (e) => {
