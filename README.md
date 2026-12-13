@@ -1,3 +1,6 @@
+<!-- s-mile:app-icon v1 -->
+<img src="./smile-app-icon.png" alt="앱 아이콘" width="72" height="72" />
+
 # 오브제룸 · My Goods
 
 사진으로 굿즈를 기록하고 나만의 전시룸에서 감상하는 한국어 모바일 웹 앱입니다. 데스크톱에서는 사이드바, 모바일에서는 하단 탭으로 이동합니다.
