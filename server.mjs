@@ -20,6 +20,9 @@ import {
   ticketRequests,
 } from "./public/lottery.js";
 
+import { verification, required } from "./verification.mjs";
+import { categoryName } from "./public/categories.js";
+
 const hashPassword = promisify(scrypt);
 const root = fileURLToPath(new URL("./public/", import.meta.url));
 const folder =
@@ -40,6 +43,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS open_request ON requests(item,sender,kind) WHE
 const one = (sql, ...args) => db.prepare(sql).get(...args);
 const all = (sql, ...args) => db.prepare(sql).all(...args);
 const run = (sql, ...args) => db.prepare(sql).run(...args);
+transaction(() => {
+  db.exec(`CREATE TABLE IF NOT EXISTS custom_categories(
+    owner TEXT REFERENCES users, name TEXT NOT NULL, PRIMARY KEY(owner,name)
+  )`);
+  for (const [table,col,initial] of [
+    ["goods","visible",1], ["users","email_verified",0], ["users","needs_check",0],
+  ]) {
+    if (!all("PRAGMA table_info(" + table + ")").some((field) => field.name === col))
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} INTEGER NOT NULL DEFAULT ${initial}`);
+  }
+  if (required)
+    db.exec("UPDATE users SET needs_check=1,public=0 WHERE needs_check=2 AND email_verified=0");
+});
+const emailChecks = verification(db, fail);
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
@@ -59,6 +76,24 @@ const safeUser = (u) => ({
   theme: u.theme,
   public: !!u.public,
 });
+const privateUser = (u) => ({
+  ...safeUser(u),
+  email: u.email,
+  emailVerified: !!u.email_verified,
+  verificationRequired: u.needs_check === 1 && !u.email_verified,
+});
+function nickname(value, user) {
+  const clean = (s) => s.normalize("NFKC").trim().replace(/\s+/gu, " ");
+  const name = str(clean(str(value,96,true)),24,true);
+  const key = name.toLowerCase();
+  if (user && clean(user.name).toLowerCase() === key) return user.name;
+  if (all("SELECT name FROM users").some((r) => clean(r.name).toLowerCase() === key))
+    fail(409,"이미 사용 중인 닉네임입니다.");
+  return name;
+}
+function custom(owner) {
+  return all("SELECT name FROM custom_categories WHERE owner=? ORDER BY rowid", owner).map((r) => r.name);
+}
 function validatedDate(b) {
   const date = str(b.date, 10, true);
   if (
@@ -75,12 +110,12 @@ function validatedDate(b) {
 }
 function items(owner, personal) {
   return all(
-    "SELECT g.id,g.name,g.category,g.series,g.price,g.date,g.mode,g.note,g.favorite,g.placement,substr(g.photo,1,4)=x'52494646' AS cutout,b.board AS boardId,b.drawn FROM goods g LEFT JOIN board_goods b ON b.item=g.id WHERE g.owner=? ORDER BY g.date DESC,g.rowid DESC",
-    owner,
+    "SELECT g.id,g.visible,g.name,g.category,g.series,g.price,g.date,g.mode,g.note,g.favorite,g.placement,substr(g.photo,1,4)=x'52494646' AS cutout,b.board AS boardId,b.drawn FROM goods g LEFT JOIN board_goods b ON b.item=g.id WHERE g.owner=? AND (g.visible=1 OR ?=1) ORDER BY g.date DESC,g.rowid DESC",
+    owner, +personal,
   ).map((g) => {
     const { id, name, category, series, mode } = g;
     return {
-      ...(personal ? g : { id, name, category, series, mode }),
+      ...(personal ? { ...g, visible: !!g.visible } : { id, name, category, series, mode }),
       ...(g.boardId
         ? { boardId: g.boardId, drawn: !!g.drawn, mode: "keep" }
         : {}),
@@ -121,7 +156,7 @@ function session(req, res, user) {
     Date.now() + 30 * 86400000,
   );
   res.setHeader("Set-Cookie", cookie(raw, 30 * 86400));
-  return safeUser(user);
+  return privateUser(user);
 }
 async function body(req) {
   if (!req.headers["content-type"]?.startsWith("application/json"))
@@ -194,10 +229,15 @@ function transaction(fn) {
     throw e;
   }
 }
+const boardAccess = `(b.owner=? OR (u.public=1 AND NOT EXISTS (
+  SELECT 1 FROM json_each(b.details, '$.prizes') prize
+  LEFT JOIN goods g ON g.id=json_extract(prize.value, '$.id') AND g.owner=b.owner
+  WHERE g.visible IS NOT 1
+)))`;
 function visibleBoards(user) {
   const rows = all(
     `SELECT b.details,u.name FROM boards b JOIN users u ON u.id=b.owner
-    WHERE u.public=1 OR b.owner=? ORDER BY b.rowid DESC`,
+    WHERE ${boardAccess} ORDER BY b.rowid DESC`,
     user?.id || "",
   );
   return rows.map((row) =>
@@ -226,7 +266,7 @@ async function api(req, res, url) {
     if (origin.host !== req.headers.host)
       fail(403, "요청 주소를 확인해 주세요.");
   }
-  if (p === "/api/me" && m === "GET") return { user: u ? safeUser(u) : null };
+  if (p === "/api/me" && m === "GET") return { user: u ? privateUser(u) : null };
   if (["/api/register", "/api/login"].includes(p) && m === "POST") {
     limit(req.socket.remoteAddress);
     const b = await body(req),
@@ -238,7 +278,6 @@ async function api(req, res, url) {
     )
       fail(400, "이메일과 비밀번호를 확인해 주세요.");
     if (p === "/api/register") {
-      const name = str(b.name, 24, true);
       if (b.password.length < 8)
         fail(400, "비밀번호를 8자 이상 입력해 주세요.");
       const salt = randomBytes(16).toString("hex"),
@@ -246,13 +285,17 @@ async function api(req, res, url) {
         id = randomUUID();
       if (one("SELECT id FROM users WHERE email=?", email))
         fail(409, "이미 가입한 이메일입니다.");
+      if (/[,;<>\x00-\x1f\x7f]/u.test(email) || email.split("@").length !== 2)
+        fail(400, "이메일 주소를 하나만 입력해 주세요.");
+      const name = nickname(b.name);
       run(
-        "INSERT INTO users(id,email,password,name,roomName) VALUES(?,?,?,?,?)",
+        "INSERT INTO users(id,email,password,name,roomName,needs_check) VALUES(?,?,?,?,?,?)",
         id,
         email,
         salt + ":" + hash.toString("hex"),
         name,
         name + "의 수집방",
+        required ? 1 : 2,
       );
       return session(req, res, one("SELECT * FROM users WHERE id=?", id));
     }
@@ -273,7 +316,7 @@ async function api(req, res, url) {
       `SELECT u.id,u.name,u.roomName,u.theme,u.public,COUNT(g.id) AS count,
           json_group_array(json_object('id',g.id,'placement',json(g.placement),'cutout',substr(g.photo,1,4)=x'52494646'))
             FILTER (WHERE g.placement IS NOT NULL) AS pieces
-        FROM users u LEFT JOIN goods g ON g.owner=u.id
+        FROM users u LEFT JOIN goods g ON g.owner=u.id AND g.visible=1
         WHERE u.public=1 GROUP BY u.id ORDER BY u.rowid DESC`,
     ).map((r) => ({
       ...safeUser(r),
@@ -287,7 +330,7 @@ async function api(req, res, url) {
   }
   if (p.startsWith("/api/photos/") && m === "GET") {
     const g = one(
-      "SELECT photo FROM goods JOIN users ON goods.owner=users.id WHERE goods.id=? AND (users.public=1 OR users.id=?)",
+      "SELECT photo FROM goods JOIN users ON goods.owner=users.id WHERE goods.id=? AND ((users.public=1 AND goods.visible=1) OR users.id=?)",
       p.slice(12),
       u?.id || "",
     );
@@ -300,7 +343,49 @@ async function api(req, res, url) {
     return;
   }
   if (p === "/api/boards" && m === "GET") return visibleBoards(u);
+  if (p === "/api/tags" && m === "GET")
+    return all(`SELECT g.series FROM goods g JOIN users u ON u.id=g.owner
+      WHERE u.public=1 AND g.visible=1 AND g.series<>''
+      GROUP BY g.series ORDER BY COUNT(DISTINCT g.owner) DESC, COUNT(*) DESC,
+      g.series LIMIT 100`).map((r) => r.series);
   if (!u) fail(401, "로그인이 필요합니다.");
+  if (p === "/api/verification/send" && m === "POST") {
+    limit(req.socket.remoteAddress);
+    await body(req);
+    return emailChecks.send(u);
+  }
+  if (p === "/api/verification/confirm" && m === "POST") {
+    limit(req.socket.remoteAddress);
+    emailChecks.confirm(u, (await body(req)).code);
+    return privateUser(one("SELECT * FROM users WHERE id=?", u.id));
+  }
+  if (p === "/api/categories") {
+    if (m === "GET") return custom(u.id);
+    if (m === "POST") {
+      const b = await body(req);
+      let name;
+      try {
+        name = categoryName(b.name, custom(u.id));
+      } catch (e) {
+        fail(400, e.message);
+      }
+      run("INSERT INTO custom_categories VALUES(?,?)", u.id, name);
+      return custom(u.id);
+    }
+    if (m === "DELETE") {
+      const name = str((await body(req)).name, 24, true);
+      transaction(() => {
+        if (!run("DELETE FROM custom_categories WHERE owner=? AND name=?", u.id, name).changes)
+          fail(404, "추가한 카테고리를 찾을 수 없습니다.");
+        for (const table of ["goods", "entries"])
+          run(`UPDATE ${table} SET category='기타' WHERE owner=? AND category=?`, u.id, name);
+      });
+      return custom(u.id);
+    }
+  }
+  if (privateUser(u).verificationRequired && m !== "GET" &&
+      /^\/api\/(boards|requests)(\/|$)/.test(p))
+    fail(403, "설정에서 이메일을 먼저 확인해 주세요.");
   if (p === "/api/boards" && m === "POST") {
     const b = await body(req);
     let board;
@@ -308,7 +393,7 @@ async function api(req, res, url) {
       if (!one("SELECT 1 FROM users WHERE id=? AND public=1", u.id))
         fail(403, "전시룸을 공개한 뒤 뽑기를 열어 주세요.");
       const available = all(
-        `SELECT id,name FROM goods g WHERE owner=?
+        `SELECT id,name FROM goods g WHERE owner=? AND g.visible=1
         AND NOT EXISTS (SELECT 1 FROM board_goods WHERE item=g.id)
         AND NOT EXISTS (SELECT 1 FROM requests WHERE item=g.id AND status IN ('pending','accepted'))`,
         u.id,
@@ -335,7 +420,7 @@ async function api(req, res, url) {
     transaction(() => {
       const row = one(
         `SELECT b.details FROM boards b JOIN users u ON u.id=b.owner
-        WHERE b.id=? AND (u.public=1 OR b.owner=?)`,
+        WHERE b.id=? AND ${boardAccess}`,
         boardId,
         u.id,
       );
@@ -382,7 +467,7 @@ async function api(req, res, url) {
     const values = [
       kind,
       str(b.name, 80, true),
-      choice(b.category, categories),
+      choice(b.category, [...categories, ...custom(u.id)]),
       str(b.series, 80),
       b.price,
       date,
@@ -418,15 +503,19 @@ async function api(req, res, url) {
   if (p === "/api/profile" && m === "PATCH") {
     const b = await body(req);
     if (typeof b.public !== "boolean") fail(400, "공개 설정을 확인해 주세요.");
+    if (b.public && privateUser(u).verificationRequired)
+      fail(403, "설정에서 이메일을 먼저 확인해 주세요.");
     run(
       "UPDATE users SET name=?,roomName=?,public=?,theme=? WHERE id=?",
-      str(b.name, 24, true),
+      nickname(b.name, u),
       str(b.roomName, 44, true),
       +b.public,
       choice(b.theme, Object.keys(backdrops)),
       u.id,
     );
-    return safeUser(one("SELECT * FROM users WHERE id=?", u.id));
+    if (!b.public)
+      run("UPDATE requests SET status='declined' WHERE status='pending' AND item IN (SELECT id FROM goods WHERE owner=?)", u.id);
+    return privateUser(one("SELECT * FROM users WHERE id=?", u.id));
   }
   if (p === "/api/layout" && m === "PUT") {
     const b = await body(req);
@@ -452,14 +541,15 @@ async function api(req, res, url) {
     (p === "/api/goods" && m === "POST") ||
     (id && ["PUT", "DELETE", "PATCH"].includes(m))
   ) {
-    if (id && !one("SELECT id FROM goods WHERE id=? AND owner=?", id, u.id))
+    const b = m === "DELETE" ? null : await body(req);
+    const previous = id && one("SELECT visible FROM goods WHERE id=? AND owner=?", id, u.id);
+    if (id && !previous)
       fail(404, "굿즈를 찾을 수 없습니다.");
     if (m === "DELETE") {
       if (locked(id)) fail(409, "뽑기 경품으로 등록된 굿즈예요.");
       run("DELETE FROM goods WHERE id=?", id);
       return {};
     }
-    const b = await body(req);
     if (m === "PATCH") {
       if (typeof b.favorite !== "boolean")
         fail(400, "즐겨찾기 값을 확인해 주세요.");
@@ -468,9 +558,13 @@ async function api(req, res, url) {
     }
     if (id && locked(id)) fail(409, "뽑기 경품은 수정할 수 없어요.");
     const date = validatedDate(b);
+    const visible = b.visible ?? !!previous?.visible;
+    if ("visible" in b && typeof b.visible !== "boolean")
+      fail(400, "굿즈 공개 여부를 확인해 주세요.");
     const vals = [
+      visible ? 1 : 0,
       str(b.name, 80, true),
-      choice(b.category, categories),
+      choice(b.category, [...categories, ...custom(u.id)]),
       str(b.series, 80),
       b.price,
       date,
@@ -479,14 +573,16 @@ async function api(req, res, url) {
     ];
     const purchaseId = !id && b.purchaseId ? str(b.purchaseId, 36, true) : null;
     const key = id || purchaseId || randomUUID();
-    if (id)
+    if (id) {
       run(
-        "UPDATE goods SET name=?,category=?,series=?,price=?,date=?,mode=?,note=?,photo=COALESCE(?,photo) WHERE id=?",
+        "UPDATE goods SET visible=?,name=?,category=?,series=?,price=?,date=?,mode=?,note=?,photo=COALESCE(?,photo) WHERE id=?",
         ...vals,
         b.photo ? photo(b.photo) : null,
         id,
       );
-    else
+      if (!visible)
+        run("UPDATE requests SET status='declined' WHERE item=? AND status='pending'", id);
+    } else
       transaction(() => {
         if (
           purchaseId &&
@@ -498,7 +594,7 @@ async function api(req, res, url) {
         )
           fail(409, "이미 처리했거나 구매 내역을 찾을 수 없어요.");
         run(
-          "INSERT INTO goods(name,category,series,price,date,mode,note,photo,id,owner,favorite) VALUES(?,?,?,?,?,?,?,?,?,?,0)",
+          "INSERT INTO goods(visible,name,category,series,price,date,mode,note,photo,id,owner,favorite) VALUES(?,?,?,?,?,?,?,?,?,?,?,0)",
           ...vals,
           photo(b.photo),
           key,
@@ -509,7 +605,7 @@ async function api(req, res, url) {
   }
   if (p === "/api/requests" && m === "GET")
     return all(
-      `SELECT r.*,g.name AS goodsName,g.owner,u.name AS senderName,o.name AS ownerName FROM requests r JOIN goods g ON r.item=g.id JOIN users u ON r.sender=u.id JOIN users o ON g.owner=o.id WHERE g.owner=? OR r.sender=? ORDER BY r.rowid DESC`,
+      `SELECT r.*,g.name AS goodsName,g.owner,u.name AS senderName,o.name AS ownerName FROM requests r JOIN goods g ON r.item=g.id JOIN users u ON r.sender=u.id JOIN users o ON g.owner=o.id WHERE g.owner=? OR (r.sender=? AND g.visible=1 AND o.public=1) ORDER BY r.rowid DESC`,
       u.id,
       u.id,
     )
@@ -519,7 +615,7 @@ async function api(req, res, url) {
     const b = await body(req),
       kind = choice(b.kind, ["sell", "trade"]);
     const g = one(
-      "SELECT g.* FROM goods g JOIN users u ON g.owner=u.id WHERE g.id=? AND u.public=1",
+      "SELECT g.* FROM goods g JOIN users u ON g.owner=u.id WHERE g.id=? AND u.public=1 AND g.visible=1",
       str(b.item, 80, true),
     );
     if (
@@ -637,5 +733,5 @@ const server = http.createServer(async (req, res) => {
 server.listen(
   Number(process.env.PORT || 3000),
   process.env.HOST || "127.0.0.1",
-  () => console.log("My Goods listening on " + server.address().port),
+  () => console.log("Goods Diary listening on " + server.address().port),
 );

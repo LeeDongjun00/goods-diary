@@ -1,9 +1,12 @@
 import { prepareCutout, readPhoto, setPhotoMode } from "./photo.js";
 import { neighbors } from "./neighbors.js";
-import { categories, accessLabels, demoUser, demoItems } from "./catalog.js";
+import { viewRoom } from "./studio.js";
+import { categoryName } from "./categories.js";
+import { categories as builtIn, accessLabels, demoUser, demoItems } from "./catalog.js";
 import { icon as I } from "./icons.js";
 
-const android = navigator.userAgent.includes("MyGoodsAndroid/1");
+let categories = [...builtIn];
+const android = /(?:GoodsDiary|MyGoods)Android\/1/.test(navigator.userAgent);
 const onDevice =
   android && location.origin === "https://appassets.androidplatform.net";
 let demoSocial =
@@ -42,7 +45,7 @@ const navs = [
   ["room", "room", "내 전시룸"],
   ["ledger", "wallet", "가계부"],
   ["explore", "globe", "소통"],
-  ["requests", "inbox", "신청함"],
+  ["requests", "inbox", "알림"],
   ["settings", "settings", "설정"],
 ];
 const statusNames = {
@@ -99,15 +102,18 @@ async function api(path, method = "GET", data) {
 async function personal() {
   await loadWallpapers();
   if (!s.user) {
+    categories = [...builtIn];
     s.items = demoItems;
     s.entries = [];
     s.requests = [];
     return;
   }
-  const [ledger, requests] = await Promise.all([
+  const [ledger, requests, custom] = await Promise.all([
     api("ledger"),
     api("requests"),
+    api("categories"),
   ]);
+  categories = [...builtIn, ...custom];
   s.items = ledger.items;
   s.entries = ledger.entries;
   s.requests = requests;
@@ -247,18 +253,25 @@ function settings() {
       ${I("edit", 20)}
     </button>
     <div class="preference-groups">
-      <section><h2>화면 꾸미기</h2><div>
+      <section><h2>나의 다이어리</h2><div>
+        ${row("palette", "커스텀", "customize", palette[1])}
+        ${row("tag", "카테고리 관리", "categories")}
+      </div></section>
+      <template id="custom-menu"><section><div>
         ${row("image", "홈 배너", "custom-home", banner?.[1] || "내 사진")}
         ${row("stack", "앱 배경", "custom-page")}
         ${row("room", "전시룸 배경", "custom-room")}
         ${row("palette", "최애 컬러", "palette", palette[1])}
-      </div></section>
+      </div></section></template>
       <section><h2>계정 및 보관함</h2><div>
         ${row("user", s.user ? "프로필 · 전시룸 설정" : "로그인 및 회원가입", "profile")}
+        ${s.user && !onDevice ? (s.user.emailVerified
+          ? '<p>이메일 인증 완료</p>'
+          : row("user", "이메일 인증", "verify", s.user.verificationRequired ? "공개·거래 전 필요" : "선택")) : ""}
         ${row("bell", "신청 알림", "requests", counts() ? counts() + "건" : "")}
         ${
           onDevice
-            ? row("globe", "온라인 연결", "connect") +
+            ? row("globe", "온라인 로그인 · 회원가입", "connect") +
               row(
                 "box",
                 sample ? "내 보관함으로 전환" : "샘플 보관함 열기",
@@ -290,10 +303,9 @@ function home() {
       ? `<section class="picks" aria-label="최애 바로가기"><button data-act="filter" data-val="즐겨찾기" class="pick-title">${I("heart", 17)} 최애 픽 ${I("right", 13)}</button><div>${favorites.map((g) => `<button data-act="detail" data-id="${g.id}" aria-label="${esc(g.name)}"><img src="${g.photo}" alt="" loading="lazy"><span>${esc(g.name)}</span></button>`).join("")}</div></section>`
       : "";
   return `<section class="hero">
-   <div class="wall"></div>${ib("배경 꾸미기", "custom-home", "image")}<div class="hero-copy">
+   <div class="wall"></div><div class="hero-copy">
      <h1>${esc(s.user?.roomName || "나의 작은 수집방")}</h1>
      <div class="totals"><button data-act="reset">소장 굿즈 <b>${items.length}</b></button><i></i><button data-act="filter" data-val="즐겨찾기">${I("heart", 15)} 최애 <b>${favorites.length}</b></button></div>
-     ${btn("전시룸 열기 " + I("arrow", 16), "room", "hero-button", "room")}
    </div>
  </section>${favRail}
  <section class="collection"><div class="section-head"><h2>내 굿즈 <b>${items.length}</b>${badge}</h2><div class="heading-tools">${items.length ? `<label class="search">${I("search", 18)}<input type="search" id="search" aria-label="굿즈 검색" placeholder="이름, 작품, 멤버 검색" value="${esc(s.query)}"></label>` : ""}${btn("굿즈 등록", "add", "btn primary", "plus")}</div></div>
@@ -310,7 +322,7 @@ function filters() {
   const series = [
     ...new Set(s.items.map((g) => g.series).filter(Boolean)),
   ].sort((a, b) => a.localeCompare(b, "ko"));
-  return `<div class="tools"><div class="tabs" aria-label="굿즈 분류">${filters.map((c) => btn(c === "즐겨찾기" ? "최애" : esc(c), "filter", s.filter === c ? "chip selected" : "chip", c === "즐겨찾기" ? "heart" : "", `data-val="${c}" aria-pressed="${s.filter === c}"`)).join("")}</div>
+  return `<div class="tools"><div class="tabs" aria-label="굿즈 분류">${filters.map((c) => btn(c === "즐겨찾기" ? "최애" : esc(c), "filter", s.filter === c ? "chip selected" : "chip", c === "즐겨찾기" ? "heart" : "", `data-val="${esc(c)}" aria-pressed="${s.filter === c}"`)).join("")}</div>
  <div class="sort-tools">${series.length ? pick("작품·멤버", [["", "작품·멤버 전체"], ...series.map((v) => [v, v])], s.series, 'id="series"') : ""}
  ${pick(
    "정렬",
@@ -661,7 +673,7 @@ function room() {
     : "";
   return `<section class="display-wrap"><div class="display-bar">
     <div class="room-meta"><strong>${esc(u.roomName)}</strong><span>${I(u.public ? "globe" : "lock", 14)} ${visit ? esc(u.name) : u.public ? "공개" : "비공개"} · 전시 ${shown.length}개</span></div>
-    <div class="room-actions">${visit ? action : (s.draft ? btn("자동 정렬", "arrange", "btn small", "grid") : ib("배경 꾸미기", "custom-room", "image")) + action}</div>
+    <div class="room-actions">${visit ? action : (s.draft ? btn("자동 정렬", "arrange", "btn small", "grid") : btn("확대·저장", "view-room", "btn small")) + action}</div>
     </div><div class="stage ${u.theme} ${s.draft ? "editing" : ""}" id="stage">${visit ? "" : '<div class="wall"></div>'}${shown.map(art).join("")}${shown.length ? "" : visit ? '<span class="stage-empty">아직 전시한 굿즈가 없어요.</span>' : s.draft ? '<span class="stage-empty">아래에서 굿즈를 골라 주세요.</span>' : items.length ? btn("첫 굿즈 배치하기", "edit-room", "btn stage-empty", "plus") : btn("전시할 굿즈 등록", "add", "btn stage-empty", "plus")}</div>${controls}</section>
  <div class="section-head"><h2>${s.draft ? "배치할 굿즈" : "소장 굿즈"} <b>${items.length}</b></h2>${!visit && !s.draft ? btn("전시룸 설정", "profile", "btn small", "settings") : ""}${u.public && !u.local && !s.draft ? btn("링크 복사", "share", "btn small", "share", `data-id="${u.id}"`) : ""}</div>
  <div class="tray">${items.map((g) => `<button data-act="${s.draft ? "place" : "detail"}" data-id="${g.id}" class="tray-card"><img src="${g.photo}" alt=""><span><b>${esc(g.name)}</b><small>${s.draft ? (g.placement ? "전시 중" : "배치하기") : tradeLabel(g)}</small></span></button>`).join("")}</div>${items.length ? "" : empty("box", "아직 등록된 굿즈가 없어요", visit ? "컬렉터가 굿즈를 추가하면 여기에 표시돼요." : "컬렉션에 굿즈를 먼저 등록해 주세요.", visit ? "" : btn("굿즈 등록", "add") + (onDevice && !sampling() ? btn("샘플로 꾸미기", "switch-storage", "text-btn", "spark", 'data-val="room"') : ""))}`;
@@ -701,17 +713,7 @@ function newEntryKey() {
     n.toString(16).padStart(2, "0"),
   ).join("");
 }
-function entryForm(record = null, defaults = {}) {
-  const kind = record?.kind || defaults.kind || "expense";
-  const date =
-    record?.date ||
-    defaults.date ||
-    (s.month === "all" || today().startsWith(s.month)
-      ? today()
-      : s.month + "-01");
-  const suggestions = [
-    ...new Set([...s.items, ...s.entries].map((g) => g.series).filter(Boolean)),
-  ];
+function amountPad(goods = false) {
   const keys = [
     "1",
     "2",
@@ -720,7 +722,7 @@ function entryForm(record = null, defaults = {}) {
     "4",
     "5",
     "6",
-    "±",
+    goods ? "+천" : "±",
     "7",
     "8",
     "9",
@@ -736,6 +738,19 @@ function entryForm(record = null, defaults = {}) {
     C: "금액 초기화",
     완료: "금액 입력 완료",
   };
+  return `<div class="amount-pad">${keys.map((k) => btn(k, "pad", "pad-key", "", "data-val=" + k + ` aria-label="${keyLabels[k] || k}"`)).join("")}</div>`;
+}
+function entryForm(record = null, defaults = {}) {
+  const kind = record?.kind || defaults.kind || "expense";
+  const date =
+    record?.date ||
+    defaults.date ||
+    (s.month === "all" || today().startsWith(s.month)
+      ? today()
+      : s.month + "-01");
+  const suggestions = [
+    ...new Set([...s.items, ...s.entries].map((g) => g.series).filter(Boolean)),
+  ];
   modal(
     (sampling() ? "샘플 · " : "") + (record ? "내역 수정" : "가계부 등록"),
     `<form id="entry-form" data-id="${record?.id || ""}" data-key="${record?.id || newEntryKey()}" data-kind="${kind}">
@@ -757,7 +772,7 @@ function entryForm(record = null, defaults = {}) {
          .join("")}
       </div>
       <label class="amount-field"><span>금액</span><input name="price" aria-label="금액" type="text" inputmode="none" autocomplete="off" placeholder="0" value="${record ? money(record.price) : ""}" required><b>원</b></label>
-      <div class="amount-pad">${keys.map((k) => btn(k, "pad", "pad-key", "", "data-val=" + k + ` aria-label="${keyLabels[k] || k}"`)).join("")}</div>
+      ${amountPad()}
     </div>
     <div class="entry-info">
       <div class="form-cols"><label>날짜<input name="date" type="date" value="${date}" required></label>
@@ -809,10 +824,14 @@ function setKind(value) {
       : "판매금과 환불금은 수입 내역에 모아 볼 수 있어요.";
 }
 function enterAmount(key) {
-  const form = $("#entry-form"),
-    input = form.elements.price;
+  const form = $("#entry-form") || $("#goods-form");
+  const editor = form.querySelector(".price-editor");
+  const input = editor ? editor.querySelector("output") : form.elements.price;
   if (key === "완료") {
-    form.elements.name.focus();
+    if (editor) {
+      form.elements.price.value = input.value || "0";
+      editor.hidden = true;
+    } else form.elements.name.focus();
     return;
   }
   if (key === "±") {
@@ -820,7 +839,11 @@ function enterAmount(key) {
     return;
   }
   let raw = input.value.replaceAll(",", "");
-  if (key === "C") raw = "";
+  if (key.startsWith("+")) {
+    const next = Number(raw) + {"+천": 1000, "+만원": 10000, "+오만원": 50000}[key];
+    if (next > 9999999999 || !Number.isSafeInteger(next)) return;
+    raw = String(next);
+  } else if (key === "C") raw = "";
   else if (key === "⌫") raw = raw.slice(0, -1);
   else if (raw.length + key.length <= 10) raw += key;
   input.value = raw ? money(raw) : "";
@@ -922,8 +945,8 @@ function ledger() {
 }
 function connectPanel(page) {
   return `<div class="panel connection"><h3>온라인 컬렉션 열기</h3>
-    <p>USB로 연결한 PC의 오브제룸 서버에서 로그인하면 공개 전시룸과 구매·교환 신청을 이용할 수 있어요.</p>
-    <p>기기 보관함의 사진과 기록은 이 태블릿에만 저장됩니다. 온라인 계정의 컬렉션은 별도로 관리해요.</p>
+    <p>USB로 연결한 PC의 굿즈 다이어리 서버에서 로그인하면 공개 전시룸과 구매·교환 신청을 이용할 수 있어요.</p>
+    <p>기기 보관함의 사진과 기록은 이 기기에만 저장됩니다. 온라인 계정의 컬렉션은 별도로 관리해요.</p>
     <a class="btn green" href="${onlineHome}#${page}">서버 연결하기 ${I("arrow", 16)}</a></div>`;
 }
 function marketTabs() {
@@ -955,7 +978,7 @@ function explore() {
  ${roomCover(mine, s.items, true)}
  <div><small>${I(mine.public ? "globe" : "lock", 14)} ${sampling() ? "샘플 보관함" : mine.public ? "공개 중" : "나만 볼 수 있어요"}</small>
  <h2>${esc(mine.roomName)}</h2>
- <div class="room-actions">${btn("내 방 꾸미기", "decorate-mine", "btn primary small", "edit")}${ib("배경 꾸미기", "custom-room", "image")}</div></div></section>`
+ <div class="room-actions">${btn("내 방 꾸미기", "decorate-mine", "btn primary small", "edit")}</div></div></section>`
     : "";
   return (
     marketTabs() +
@@ -979,7 +1002,7 @@ function requests() {
   if (!s.user)
     return empty(
       "inbox",
-      "내 신청함 열기",
+      "내 알림 열기",
       "로그인하면 주고받은 신청을 확인할 수 있어요.",
       btn("로그인", "login", "btn primary"),
     );
@@ -1017,7 +1040,7 @@ function requests() {
       "inbox",
       received ? "아직 받은 신청이 없어요" : "아직 보낸 신청이 없어요",
       received
-        ? "전시룸을 공개하고 굿즈의 거래 상태를 설정해 보세요."
+        ? "전시룸을 공개하고 굿즈의 상태를 설정해 보세요."
         : "공개 전시룸에서 구매·교환 가능한 굿즈를 찾아보세요.",
       received
         ? btn("전시룸 설정", "profile")
@@ -1041,13 +1064,13 @@ function render() {
   decorate();
   $("#content").setAttribute("aria-busy", "false");
   $("#content").setAttribute("aria-label", label());
-  document.title = label() + " · 오브제룸";
+  document.title = label() + " · 굿즈 다이어리";
 }
 
 function authForm(register) {
   modal(
     register ? "내 컬렉션 시작하기" : "로그인",
-    `<p class="form-intro">${register ? "계정을 만들면 사진과 전시룸을 여러 기기에서 열 수 있어요." : "이메일로 나의 컬렉션에 로그인하세요."}</p><form id="auth" data-register="${register}">${register ? '<label>닉네임<input name="name" required maxlength="24" autocomplete="nickname" placeholder="전시룸에서 사용할 이름"></label>' : ""}<label>이메일<input type="email" name="email" required maxlength="254" autocomplete="email" placeholder="you@example.com"></label><label>비밀번호<input type="password" name="password" required maxlength="128" ${register ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"'} placeholder="${register ? "8자 이상 입력" : "비밀번호 입력"}"></label><p class="form-error" role="alert"></p><button class="btn primary wide">${register ? "계정 만들기" : "로그인"}</button></form><div class="switch-auth">${register ? "이미 계정이 있나요?" : "처음 방문하셨나요?"} ${btn(register ? "로그인" : "회원가입", register ? "auth-login" : "auth-register", "text-btn")}</div>`,
+    `<p class="form-intro">${register ? "계정을 만들면 사진과 전시룸을 여러 기기에서 열 수 있어요." : "이메일로 나의 컬렉션에 로그인하세요."}</p><form id="auth" data-register="${register}">${register ? '<p class="form-intro">가입 후 설정에서 이메일 소유 확인을 진행하세요. 새 계정의 공개·거래·뽑기에 필요합니다. 닉네임은 중복 사용할 수 없습니다.</p>' : ""}${register ? '<label>닉네임<input name="name" required maxlength="24" autocomplete="nickname" placeholder="전시룸에서 사용할 이름"></label>' : ""}<label>이메일<input type="email" name="email" required maxlength="254" autocomplete="email" placeholder="you@example.com"></label><label>비밀번호<input type="password" name="password" required maxlength="128" ${register ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"'} placeholder="${register ? "8자 이상 입력" : "비밀번호 입력"}"></label><p class="form-error" role="alert"></p><button class="btn primary wide">${register ? "계정 만들기" : "로그인"}</button></form><div class="switch-auth">${register ? "이미 계정이 있나요?" : "처음 방문하셨나요?"} ${btn(register ? "로그인" : "회원가입", register ? "auth-login" : "auth-register", "text-btn")}</div>`,
   );
 }
 function profile() {
@@ -1071,7 +1094,7 @@ function profile() {
   }
   modal(
     "계정 및 전시룸 설정",
-    `<form id="profile-form"><label>닉네임<input name="name" value="${esc(u.name)}" maxlength="24" required></label><label>전시룸 이름<input name="roomName" value="${esc(u.roomName)}" maxlength="44" required></label><label class="toggle-row"><span><b>전시룸 공개</b><small>방 배치와 소장 목록을 다른 컬렉터에게 공개해요. 구매가와 메모는 나만 볼 수 있어요.</small></span><input type="checkbox" name="public" ${u.public ? "checked" : ""}></label><p class="form-error" role="alert"></p><div class="actions">${btn("로그아웃", "logout", "text-btn")}<button class="btn primary">변경 저장</button></div></form>`,
+    `<form id="profile-form"><label>닉네임<input name="name" value="${esc(u.name)}" maxlength="24" required></label><label>전시룸 이름<input name="roomName" value="${esc(u.roomName)}" maxlength="44" required></label><label class="toggle-row"><span><b>전시룸 공개</b><small>공개로 지정한 굿즈와 배치를 다른 컬렉터에게 보여 줘요. 구매가와 메모는 나만 볼 수 있어요.</small></span><input type="checkbox" name="public" ${u.public ? "checked" : ""}></label><p class="form-error" role="alert"></p><div class="actions">${btn("로그아웃", "logout", "text-btn")}<button class="btn primary">변경 저장</button></div></form>`,
   );
 }
 const today = () => {
@@ -1080,6 +1103,91 @@ const today = () => {
     .toISOString()
     .slice(0, 10);
 };
+function categoryControls() {
+  return `<div class="category-add">
+    <input aria-label="새 카테고리" maxlength="24" placeholder="예) 생일카페 특전">
+    ${btn("추가", "category-add", "btn small", "plus")}
+    <small role="status"></small>
+  </div>`;
+}
+function manageCategories() {
+  const custom = categories.slice(builtIn.length);
+  modal("카테고리 관리", `${categoryControls()}
+    <p class="hint">직접 만든 분류는 최대 50개까지 사용할 수 있어요. 삭제하면 해당 굿즈와 가계부 내역은 기타로 이동합니다.</p>
+    ${custom.map(c => `<div class="category-row"><span>${esc(c)}</span>
+    ${btn("삭제","category-remove","text-btn","","data-val=\"" + esc(c) + "\"")}</div>`).join("")}`);
+}
+async function addCategory(el) {
+  const box = el.closest(".category-add");
+  const field = box.querySelector("input");
+  const status = box.querySelector("small");
+  try {
+    const name = categoryName(field.value, categories.slice(builtIn.length));
+    const custom = await api("categories", "POST", { name });
+    categories = [...builtIn, ...custom];
+    if (!el.form) return manageCategories();
+    const select = el.form.elements.category;
+    select.add(new Option(name, name, true, true));
+    field.value = "";
+    status.textContent = name + " 분류를 추가했어요.";
+  } catch (err) {
+    status.textContent = err.message;
+  }
+}
+function prepareGoodsInputs(form) {
+  const { price, series } = form.elements;
+  const editor = form.querySelector(".price-editor");
+  function showPrice() {
+    if (!editor.hidden) return;
+    editor.querySelector("output").value = price.value || "0";
+    editor.hidden = false;
+    editor.scrollIntoView({block:"nearest"});
+  }
+  price.addEventListener("click", showPrice);
+  price.addEventListener("keydown", e => {
+    if (["Enter", " "].includes(e.key)) {
+      e.preventDefault();
+      showPrice();
+    }
+  });
+  const tags = form.querySelector(".tag-list");
+  const recent = [...s.items, ...s.entries].sort((a,b) => b.date.localeCompare(a.date)).map(g => g.series);
+  let popular = [];
+  function refresh() {
+    const term = series.value.trim().toLowerCase();
+    const shown = new Set();
+    tags.replaceChildren();
+    for (const [label, values] of [["내 기록", recent], ["공개 인기", popular]]) {
+      const row = document.createElement("div");
+      row.textContent = label;
+      for (const value of values) {
+        if (!value || shown.has(value) || !value.toLowerCase().includes(term)) continue;
+        const choice = document.createElement("button");
+        choice.type = "button";
+        choice.className = "chip";
+        choice.textContent = value;
+        choice.onclick = () => { series.value = value; refresh(); };
+        row.append(choice);
+        shown.add(value);
+        if (row.childElementCount >= 5) break;
+      }
+      if (row.childElementCount) tags.append(row);
+    }
+  }
+  series.addEventListener("input", refresh);
+  refresh();
+  if (!onDevice) api("tags").then(values => { popular = values; refresh(); }).catch(() => {});
+}
+function verificationDialog() {
+  modal("이메일 인증", `<form id="verification-form">
+    <p class="form-intro">${esc(s.user.email)} 주소의 소유 여부를 확인합니다. 실명 인증은 포함하지 않습니다.</p>
+    ${btn("인증번호 받기", "send-code", "btn")}
+    <small role="status"></small>
+    <label>인증번호<input required name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="숫자 6자리"></label>
+    <p class="form-error" role="alert"></p>
+    <button class="btn primary" type="submit">인증 완료</button>
+    </form>`);
+}
 function goodsForm(g, category) {
   prepareCutout();
   const collecting = g?.kind === "expense";
@@ -1096,8 +1204,16 @@ function goodsForm(g, category) {
    categories.map((c) => [c, c]),
    g?.category || category || categories[0],
    'name="category"',
- )}</label><label>작품 · 그룹 · 멤버<input name="series" value="${esc(g?.series)}" maxlength="80" list="series-options" placeholder="선택 입력"><datalist id="series-options">${[...new Set(s.items.map((g) => g.series).filter(Boolean))].map((name) => `<option value="${esc(name)}"></option>`).join("")}</datalist></label></div><div class="form-cols"><label>구매일<input type="date" name="date" value="${g?.date || today()}" required></label><label>구매 가격 (원)<input type="number" inputmode="numeric" name="price" min="0" max="9999999999" step="1" value="${g?.price ?? ""}" required placeholder="0"></label></div>${onDevice ? '<input type="hidden" name="mode" value="keep">' : `<label>거래 상태${pick("거래 상태", Object.entries(accessLabels), g?.mode || "keep", 'name="mode"')}</label>`}<label>나만의 메모<textarea name="note" rows="2" maxlength="2000" placeholder="구매처나 기억하고 싶은 이야기를 적어 주세요.">${esc(g?.note)}</textarea></label><p class="form-error" role="alert"></p><button type="submit" class="btn primary wide">${collecting ? "컬렉션에 등록" : g ? "수정 저장" : "굿즈 등록하기"}</button></form>`,
+ )}</label><label>작품 · 그룹 · 멤버<input name="series" value="${esc(g?.series)}" maxlength="80" autocomplete="off" placeholder="직접 입력 또는 추천"></label></div>
+ <div class="tag-list"></div>
+ <details class="category-inline"><summary>새 카테고리 추가</summary>${categoryControls()}</details><div class="form-cols"><label>구매일<input type="date" name="date" value="${g?.date || today()}" required></label><label>구매 가격 (원)<input type="text" inputmode="none" readonly name="price" value="${g ? money(g.price) : ""}" placeholder="금액 입력"></label></div>
+ <section class="price-editor" hidden>
+ <div class="price-display"><span>구매 가격</span><output></output> 원</div>
+ <div class="actions">${["+만원", "+오만원"].map(k => btn(k, "pad", "chip", "", `data-val="${k}"`)).join("")}${btn("취소", "price-cancel", "text-btn")}</div>
+ ${amountPad(true)}</section>
+ ${onDevice ? '<input type="hidden" name="mode" value="keep"><p class="form-intro">기기 보관함은 비공개입니다. 온라인 계정에서 공개 범위와 상태를 설정할 수 있어요.</p>' : `<label class="toggle-row"><span><b>굿즈 공개</b><small>전시룸도 공개해야 다른 사람이 볼 수 있어요. 비공개로 바꾸면 대기 중인 신청이 종료됩니다.</small></span><input type="checkbox" name="visible" ${g?.visible ? "checked" : ""}></label><label>상태${pick("상태", Object.entries(accessLabels), g?.mode || "keep", 'name="mode"')}</label>`}<label>나만의 메모<textarea name="note" rows="2" maxlength="2000" placeholder="구매처나 기억하고 싶은 이야기를 적어 주세요.">${esc(g?.note)}</textarea></label><p class="form-error" role="alert"></p><button type="submit" class="btn primary wide">${collecting ? "컬렉션에 등록" : g ? "수정 저장" : "굿즈 등록하기"}</button></form>`,
   );
+  prepareGoodsInputs($("#goods-form"));
 }
 function detail(id) {
   const g = activeItems().find((g) => g.id === id);
@@ -1106,7 +1222,7 @@ function detail(id) {
   const own = s.user && !publicItem;
   modal(
     "굿즈 상세",
-    `<div class="detail-photo"><img src="${g.photo}" alt="${esc(g.name)}"></div><div class="detail-title"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span><h3>${esc(g.name)}</h3><p>${esc(g.series || "시리즈 미지정")}</p></div><dl class="detail-fields">${!publicItem ? `<dt>구매 가격</dt><dd>${money(g.price)}원</dd><dt>구매일</dt><dd>${dotted(g.date)}</dd>` : ""}<dt>거래 상태</dt><dd>${tradeLabel(g)}</dd></dl>${!publicItem && g.note ? `<h4>나만의 메모</h4><p class="note">${esc(g.note)}</p>` : ""}<div class="actions">${
+    `<div class="detail-photo"><img src="${g.photo}" alt="${esc(g.name)}"></div><div class="detail-title"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span><h3>${esc(g.name)}</h3><p>${esc(g.series || "시리즈 미지정")}</p></div><dl class="detail-fields">${!publicItem ? `<dt>구매 가격</dt><dd>${money(g.price)}원</dd><dt>구매일</dt><dd>${dotted(g.date)}</dd>` : ""}${!onDevice && !publicItem ? `<dt>공개 설정</dt><dd>${g.visible ? (s.user?.public ? "공개" : "전시룸 비공개") : "비공개"}</dd>` : ""}<dt>상태</dt><dd>${tradeLabel(g)}</dd></dl>${!publicItem && g.note ? `<h4>나만의 메모</h4><p class="note">${esc(g.note)}</p>` : ""}<div class="actions">${
       g.boardId
         ? `<a class="btn primary" href="#boards/${g.boardId}">뽑기판 보기</a>`
         : own
@@ -1148,7 +1264,7 @@ function requestForm(id, kind) {
 function confirmAction(title, message, action, id, val = "", label = "확인") {
   modal(
     title,
-    `<p class="form-intro">${esc(message)}</p><div class="actions">${btn("돌아가기", "close")}${btn(label, action, "btn green", "", `data-id="${id}" data-val="${val}"`)}</div>`,
+    `<p class="form-intro">${esc(message)}</p><div class="actions">${btn("돌아가기", "close")}${btn(label, action, "btn green", "", `data-id="${esc(id)}" data-val="${esc(val)}"`)}</div>`,
   );
 }
 function freeSpot(items) {
@@ -1218,6 +1334,34 @@ async function action(a, el) {
       );
       location.reload();
       return;
+    case "verify":
+      return verificationDialog();
+    case "send-code": {
+      const status = el.form.querySelector("small");
+      status.textContent = "인증번호를 요청하고 있어요.";
+      try {
+        await api("verification/send", "POST", {});
+        status.textContent = "메일로 받은 번호를 10분 안에 입력하세요. 60초 후 다시 요청할 수 있어요.";
+      } catch (err) {
+        status.textContent = err.message;
+      }
+      return;
+    }
+    case "categories":
+      return authNeeded(manageCategories);
+    case "category-add":
+      return addCategory(el);
+    case "category-remove":
+      return confirmAction("카테고리를 삭제할까요?", val + " 항목은 기타로 이동합니다.", "category-delete", "", val, "삭제");
+    case "category-delete":
+      await api("categories", "DELETE", {name: val});
+      s.filter = "전체";
+      await personal();
+      render();
+      return manageCategories();
+    case "customize":
+      modal("커스텀", '<div class="preference-groups">' + $("#custom-menu").innerHTML + '</div>');
+      return;
     case "palette":
       paletteDialog();
       return;
@@ -1228,6 +1372,8 @@ async function action(a, el) {
       if (s.page === "settings") render();
       toast("최애 컬러를 적용했어요.");
       return;
+    case "view-room":
+      return viewRoom($("#stage"));
     case "custom-home":
       showStyle("home");
       return;
@@ -1293,7 +1439,7 @@ async function action(a, el) {
       close();
       return;
     case "connect":
-      modal("온라인 연결", connectPanel("home"));
+      modal("온라인 연결", connectPanel("settings"));
       return;
     case "profile":
       profile();
@@ -1327,6 +1473,9 @@ async function action(a, el) {
       return;
     case "entry-kind":
       setKind(val);
+      return;
+    case "price-cancel":
+      $(".price-editor").hidden = true;
       return;
     case "pad":
       enterAmount(val);
@@ -1515,9 +1664,16 @@ document.addEventListener("click", async (e) => {
     el.disabled = false;
   }
 });
+document.addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.isComposing && e.target.matches(".category-add input")) {
+    e.preventDefault();
+    e.target.nextElementSibling.click();
+  }
+});
 document.addEventListener("submit", async (e) => {
   const f = e.target;
   e.preventDefault();
+
   const b = Object.fromEntries(new FormData(f));
   const submit = e.submitter;
   if (f.dataset.saving) return;
@@ -1529,7 +1685,12 @@ document.addEventListener("submit", async (e) => {
   const err = f.querySelector(".form-error");
   if (err) err.textContent = "";
   try {
-    if (f.id === "board-form") {
+    if (f.id === "verification-form") {
+      s.user = await api("verification/confirm", "POST", { code: b.code });
+      close();
+      await route();
+      toast("이메일 인증을 마쳤어요.");
+    } else if (f.id === "board-form") {
       await createDraw(f, b);
     } else if (f.id === "auth") {
       s.user = await api(
@@ -1549,10 +1710,17 @@ document.addEventListener("submit", async (e) => {
       const fn = nextAfterAuth;
       nextAfterAuth = null;
       if (fn) await fn();
+      else if (s.user.verificationRequired && f.dataset.register === "true") verificationDialog();
     } else if (f.id === "entry-form") {
       await saveEntry(f, b, submit?.name === "next");
     } else if (f.id === "goods-form") {
-      b.price = Number(b.price);
+      if (!f.querySelector(".price-editor").hidden)
+        throw new Error("금액 입력을 완료하거나 취소해 주세요.");
+      if (!b.price) throw new Error("구매 가격을 입력해 주세요. 무료라면 0원을 선택하세요.");
+      b.price = Number(b.price.replaceAll(",", ""));
+      if (!Number.isSafeInteger(b.price) || b.price < 0 || b.price > 9999999999)
+        throw new Error("금액을 확인해 주세요.");
+      b.visible = !!f.elements.visible?.checked;
       const photo = f.photoState;
       if (photo?.busy)
         throw new Error("사진을 처리하고 있어요. 잠시만 기다려 주세요.");
@@ -1903,13 +2071,13 @@ function newBoard() {
       .filter((r) => ["pending", "accepted"].includes(r.status))
       .map((r) => r.item),
   );
-  const pool = s.items.filter((g) => !g.boardId && !blocked.has(g.id));
+  const pool = s.items.filter((g) => (sampling() || g.visible) && !g.boardId && !blocked.has(g.id));
   modal(
     "도전 뽑기 만들기",
     `<form id="board-form">
  <label>뽑기 이름<input name="title" maxlength="48" required placeholder="예) 겨울 팝업 랜덤 키링"></label>
  <label>1회 가격 (원)<input name="price" inputmode="numeric" type="number" min="0" max="99999999" required placeholder="예) 3500"></label>
- <div><b>경품 선택 <output>0개</output></b><p class="hint">2~60개 선택 · 굿즈 한 개당 한 장</p></div>
+ <div><b>경품 선택 <output>0개</output></b><p class="hint">2~60개 선택 · 굿즈 한 개당 한 장${sampling() ? "" : " · 공개 굿즈만 선택 가능"}</p></div>
  <div class="prize-choices">${pool.map((g) => `<label><input type="checkbox" name="items" value="${g.id}"><img src="${g.photo}" alt=""><span>${esc(g.name)}</span></label>`).join("")}</div>
  ${pool.length < 2 ? '<p class="hint">선택 가능한 굿즈가 부족해요. 컬렉션에 굿즈를 먼저 등록해 주세요.</p>' : ""}
  <p class="hint">${sampling() ? "샘플에서만 체험해요." : "가격은 안내용이며 앱에서 결제되지 않아요."} 경품은 다른 거래에 사용할 수 없어요. 마감하면 뽑히지 않은 굿즈만 다시 사용할 수 있어요.</p>

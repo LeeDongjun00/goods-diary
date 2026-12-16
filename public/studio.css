@@ -1,0 +1,73 @@
+dialog.studio[open] {
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  display: grid;
+  grid-template-rows: auto minmax(110px, 1fr) auto;
+  color: var(--ink);
+  background: var(--paper);
+  animation: none;
+  overflow: auto;
+}
+.studio header,
+.studio footer,
+.studio-tools {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.studio header {
+  justify-content: space-between;
+  padding: max(10px, env(safe-area-inset-top)) 14px 10px;
+}
+.studio footer {
+  flex-direction: column;
+  padding: 10px 6px max(10px, env(safe-area-inset-bottom));
+}
+.studio button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  padding: 9px 12px;
+  min-height: 40px;
+  border-radius: 12px;
+  background: var(--tint);
+  color: var(--deep);
+}
+.studio button[aria-pressed=true], .studio .studio-primary {
+  color: white;
+  background: var(--accent);
+}
+.studio button:disabled { opacity: .45 }
+.studio output { font-size: 13px; color: var(--muted); text-align: center }
+.studio label { font-size: 13px; display: flex; align-items: center; gap: 10px }
+.studio input { width: min(52vw, 260px); padding: 0 }
+.studio-viewport {
+  position: relative;
+  touch-action: none;
+  overflow: hidden;
+  background: #332c38;
+  user-select: none;
+}
+.studio-viewport canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  transform-origin: 0 0;
+  background: repeating-conic-gradient(#e8e3eb 0% 25%, white 25% 50%) 50% / 18px 18px;
+}
+@media (max-height: 540px) {
+  .studio footer {flex-direction: row; padding: 4px; gap: 3px}
+  .studio header {padding: 4px 12px}
+  .studio button {padding: 5px 9px; min-height: 34px}
+  .studio input {width: 120px}
+}

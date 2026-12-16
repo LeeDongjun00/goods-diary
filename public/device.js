@@ -1,3 +1,4 @@
+import { categoryName } from "./categories.js";
 import { demoItems } from "./catalog.js";
 import {
   createBoard,
@@ -143,16 +144,20 @@ async function transaction(name, mode, fn) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(name, mode);
     const store = tx.objectStore(Array.isArray(name) ? name[0] : name);
-    let value;
+    let value, failure;
     tx.oncomplete = () => resolve(value);
     tx.onabort = () =>
-      reject(new Error("기기에 저장하지 못했어요. 저장 공간을 확인해 주세요."));
+      reject(failure || new Error("기기에 저장하지 못했어요. 저장 공간을 확인해 주세요."));
     fn(
       store,
       (result) => {
         value = result;
       },
       tx,
+      (error) => {
+        failure = error;
+        tx.abort();
+      },
     );
   });
 }
@@ -267,6 +272,41 @@ export async function deviceApi(path, method, data) {
     (path === "requests" || path === "boards" || path.startsWith("boards/"))
   )
     return sampleBoards(path, method, data);
+  if (path === "categories") {
+    const removing = method === "DELETE";
+    return transaction(
+      removing ? ["settings", "goods", "entries"] : "settings",
+      method === "GET" ? "readonly" : "readwrite",
+      (settings, finish, tx, abort) => {
+        const read = settings.get("categories");
+        read.onsuccess = () => {
+          const custom = read.result || [];
+          if (method === "GET") return finish(custom);
+          if (method === "POST") {
+            try {
+              custom.push(categoryName(data.name, custom));
+            } catch (error) {
+              return abort(error);
+            }
+          } else if (removing && custom.includes(data.name)) {
+            custom.splice(custom.indexOf(data.name), 1);
+            for (const table of ["goods", "entries"]) {
+              const cursor = tx.objectStore(table).openCursor();
+              cursor.onsuccess = () => {
+                const row = cursor.result;
+                if (!row) return;
+                if (row.value.category === data.name)
+                  row.update({ ...row.value, category: "기타" });
+                row.continue();
+              };
+            }
+          } else return abort(new Error("카테고리를 찾을 수 없어요."));
+          settings.put(custom, "categories");
+          finish(custom);
+        };
+      },
+    );
+  }
   if (path === "me") {
     const user = await transaction("settings", "readonly", (store, finish) => {
       const read = store.get("profile");

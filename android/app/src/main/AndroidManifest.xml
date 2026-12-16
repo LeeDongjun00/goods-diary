@@ -2,8 +2,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@drawable/ic_launcher"
-        android:label="오브제룸"
+        android:label="굿즈 다이어리"
         android:networkSecurityConfig="@xml/network_security"
         android:theme="@style/AppTheme">
         <activity

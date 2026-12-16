@@ -6,13 +6,23 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 
-test("계정 간 공개 전시, 권한, 사진, 구매·교환 신청과 영구 저장", async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), "my-goods-test-"));
+import { DatabaseSync } from "node:sqlite";
+import { createServer } from "node:http";
+import { randomUUID, scryptSync } from "node:crypto";
+
+async function fixture(t, env = {}, init) {
+  const dir = await mkdtemp(path.join(tmpdir(), "goods-diary-test-"));
+  const db = new DatabaseSync(path.join(dir, "goods.sqlite"));
+  init?.(db);
   let server, base;
   async function start() {
     server = spawn(process.execPath, ["server.mjs"], {
       cwd: new URL("../", import.meta.url),
-      env: { ...process.env, HOST: "127.0.0.1", DATA_DIR: dir, PORT: "0" },
+      env: {
+        ...process.env, NODE_ENV: "test", GOODS_MAIL_URL: "", GOODS_MAIL_TOKEN: "",
+        GOODS_REQUIRE_VERIFICATION: "0", ...env,
+        HOST: "127.0.0.1", DATA_DIR: dir, PORT: "0",
+      },
       stdio: ["ignore", "pipe", "inherit"],
     });
     const [line] = await once(server.stdout, "data");
@@ -26,6 +36,7 @@ test("계정 간 공개 전시, 권한, 사진, 구매·교환 신청과 영구 
   await start();
   t.after(async () => {
     await stop();
+    db.close();
     await rm(dir, { recursive: true, force: true });
   });
   async function call(route, cookie = "", method = "GET", body) {
@@ -43,6 +54,11 @@ test("계정 간 공개 전시, 권한, 사진, 구매·교환 신청과 영구 
       cookie: res.headers.get("set-cookie")?.split(";")[0],
     };
   }
+  return { call, start, stop, db, base };
+}
+
+test("계정 간 공개 전시, 권한, 사진, 구매·교환 신청과 영구 저장", async (t) => {
+  const { call, start, stop, base } = await fixture(t);
   const register = (name) =>
     call("register", "", "POST", {
       name,
@@ -59,6 +75,7 @@ test("계정 간 공개 전시, 권한, 사진, 구매·교환 신청과 영구 
       await readFile(new URL("../public/assets/bear.jpg", import.meta.url))
     ).toString("base64");
   const goods = {
+    visible: true,
     name: "새 굿즈",
     category: "피규어",
     series: "숲",
@@ -337,4 +354,165 @@ test("계정 간 공개 전시, 권한, 사진, 구매·교환 신청과 영구 
   assert.equal((await play(d.cookie, "apply")).status, 409);
   await call("profile", host, "PATCH", { ...profile, public: false });
   assert.deepEqual((await call("boards", c.cookie)).data, []);
+});
+
+const credentials = (name, id) => ({
+  name, email: id + "@example.test", password: "collection-pass",
+});
+const profile = (name) => ({
+  name, roomName: "기록장", theme: "ribbon", public: true,
+});
+const goodsData = {
+  name: "한정판", category: "인형", series: "비공개작품", price: 100,
+  date: "2026-12-10", mode: "both", note: "비공개", photo: "data:image/jpeg;base64,/9j/",
+};
+
+test("분류 격리와 삭제, 공개된 굿즈만 검색·조회·거래·뽑기에 노출", async (t) => {
+  const { call, start, stop, base } = await fixture(t);
+  const a = await call("register", "", "POST", credentials("겨울", "winter"));
+  const b = await call("register", "", "POST", credentials("여름", "summer"));
+  const name = "생일 카페";
+  const category = (value, method = "POST", who = a) =>
+    call("categories", who.cookie, method, { name: value });
+  for (const value of ["인형", "전체", "최애", "", "a".repeat(25)])
+    assert.equal((await category(value)).status, 400);
+  assert.deepEqual((await category(" 생일  카페 ")).data, [name]);
+  assert.equal((await category(name)).status, 400);
+  assert.deepEqual((await call("categories", b.cookie)).data, []);
+  const buy = { ...goodsData, category: name };
+  const entry = { ...buy, kind: "expense", id: randomUUID() };
+  assert.equal((await call("goods", b.cookie, "POST", buy)).status, 400);
+  assert.equal((await call("entries", b.cookie, "POST", entry)).status, 400);
+  assert.equal((await call("entries", a.cookie, "POST", entry)).status, 200);
+  const id = (await call("goods", a.cookie, "POST", buy)).data.id;
+  await stop();
+  await start();
+  assert.deepEqual((await call("categories", a.cookie)).data, [name]);
+  assert.equal((await category(name, "DELETE", b)).status, 404);
+  assert.deepEqual((await category(name, "DELETE")).data, []);
+  const ledger = (await call("ledger", a.cookie)).data;
+  assert.equal(ledger.items[0].category, "기타");
+  assert.equal(ledger.entries[0].category, "기타");
+  assert.equal(ledger.items[0].visible, false);
+  const add = async (series) =>
+    (await call("goods", a.cookie, "POST", { ...goodsData, series, visible: true })).data.id;
+  const first = await add("인기");
+  const second = await add("다음");
+  await add("인기");
+  assert.deepEqual((await call("tags")).data, []);
+  await call("profile", a.cookie, "PATCH", profile("겨울"));
+  const room = "rooms/" + a.data.id;
+  const pub = (await call(room)).data;
+  assert.equal(pub.user.email, undefined);
+  assert.equal(pub.items.length, 3);
+  assert.equal(pub.items.find((g) => g.id === id), undefined);
+  assert.equal((await call("rooms")).data[0].count, 3);
+  assert.deepEqual((await call("tags")).data, ["인기", "다음"]);
+  const offer = (item) => call("requests", b.cookie, "POST", {
+    item, kind: "sell", message: "신청",
+  });
+  for (const who of ["", b.cookie]) assert.equal((await call("photos/" + id, who)).status, 404);
+  assert.equal((await call("photos/" + id, a.cookie)).status, 200);
+  assert.equal((await offer(id)).status, 409);
+  const make = (items) => call("boards", a.cookie, "POST", { title: "봄", price: 0, items });
+  assert.equal((await make([first, id])).status, 409);
+  const board = (await make([first, second])).data.id;
+  const hide = () => call("goods/" + first, a.cookie, "PUT", { ...goodsData, visible: false });
+  assert.equal((await hide()).status, 409);
+  assert.equal((await call("boards/" + board, a.cookie, "PATCH", { action: "close" })).status, 200);
+  assert.equal((await offer(first)).status, 200);
+  assert.equal((await hide()).status, 200);
+  assert.equal((await call("requests", a.cookie)).data[0].status, "declined");
+  assert.deepEqual((await call("requests", b.cookie)).data, []);
+  assert.deepEqual((await call("boards")).data, []);
+  assert.equal((await call("boards/" + board, b.cookie, "PATCH", { action: "apply" })).status, 404);
+  assert.equal((await call("boards", a.cookie)).data.length, 1);
+  assert.equal((await call("photos/" + first)).status, 404);
+});
+
+test("이메일 검증 전후 권한과 전송 실패·재사용·시도 횟수, 닉네임 경쟁", async (t) => {
+  let reject = true;
+  const messages = [];
+  const receiver = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const envelope = JSON.parse(body);
+    messages.push({ ...envelope, code: envelope.text.match(/\d{6}/)[0] });
+    res.writeHead(reject ? 502 : 200).end();
+  });
+  receiver.listen(0, "127.0.0.1");
+  await once(receiver, "listening");
+  t.after(() => receiver.close());
+  const { db, call, start, stop } = await fixture(t, {
+    GOODS_MAIL_URL: "http://127.0.0.1:" + receiver.address().port,
+  });
+  const signup = (name, id) => call("register", "", "POST", credentials(name, id));
+  const racers = await Promise.all([signup(" 닉  Ａ ", "one"), signup("닉 a", "two")]);
+  assert.deepEqual(racers.map((v) => v.status).sort(), [200, 409]);
+  const a = racers.find((v) => v.status === 200);
+  const b = await signup("바다", "three");
+  assert.equal(a.data.verificationRequired, true);
+  const publish = () => call("profile", a.cookie, "PATCH", profile(a.data.name));
+  assert.equal((await publish()).status, 403);
+  assert.equal((await call("boards", a.cookie, "POST", {})).status, 403);
+  assert.equal((await call("requests", a.cookie, "POST", {})).status, 403);
+  const send = () => call("verification/send", a.cookie, "POST", {});
+  const verify = (code, who = a) => call("verification/confirm", who.cookie, "POST", {code});
+  assert.equal((await send()).status, 502);
+  assert.equal((await verify(messages[0].code)).status, 400);
+  reject = false;
+  assert.deepEqual((await send()).data, { sent: true });
+  assert.equal((await send()).status, 429);
+  const code = messages.at(-1).code;
+  assert.equal(messages.at(-1).to, a.data.email);
+  assert.equal((await verify(code, b)).status, 400);
+  for (let i = 0; i < 5; i++)
+    assert.equal((await verify(code === "123456" ? "654321" : "123456")).status, 400);
+  assert.equal((await verify(code)).status, 429);
+  db.exec("UPDATE email_checks SET sent=0");
+  assert.equal((await verify(code)).status, 400);
+  await send();
+  const fresh = messages.at(-1).code;
+  assert.equal((await verify(fresh)).data.emailVerified, true);
+  assert.equal((await verify(fresh)).status, 400);
+  assert.equal((await publish()).status, 200);
+  assert.equal((await call("profile", b.cookie, "PATCH", { ...profile("닉 a"), public: false })).status, 409);
+  await stop();
+  await start();
+  assert.equal((await call("me", a.cookie)).data.user.emailVerified, true);
+  assert.equal((await call("me", b.cookie)).data.user.verificationRequired, true);
+});
+
+test("운영 환경에서 발송 설정이 없으면 인증 우회 불가", async (t) => {
+  const { call } = await fixture(t, { NODE_ENV: "production" });
+  const a = await call("register", "", "POST", credentials("새 계정", "new"));
+  assert.equal(a.data.verificationRequired, true);
+  assert.equal((await call("verification/send", a.cookie, "POST", {})).status, 503);
+  assert.equal((await call("profile", a.cookie, "PATCH", profile(a.data.name))).status, 403);
+});
+
+test("이전 스키마의 중복 닉네임 로그인·기존 공개 굿즈 보존 및 새 등록 기본 비공개", async (t) => {
+  const { call } = await fixture(t, { GOODS_REQUIRE_VERIFICATION: "1" }, (db) => {
+    db.exec(`CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,name TEXT,roomName TEXT,theme TEXT DEFAULT 'ribbon',public INTEGER DEFAULT 0);
+      CREATE TABLE goods(id TEXT PRIMARY KEY,owner TEXT REFERENCES users,name TEXT,category TEXT,series TEXT,price INTEGER,date TEXT,mode TEXT,note TEXT,favorite INTEGER,photo BLOB,placement TEXT);
+    `);
+    const hash = "salt:" + scryptSync("collection-pass", "salt", 64).toString("hex");
+    for (const id of ["old1", "old2"]) {
+      db.prepare("INSERT INTO users VALUES(?,?,?,'원래 이름','나의 방','ribbon',1)")
+        .run(id, id + "@example.test", hash);
+    }
+    db.exec(`INSERT INTO goods VALUES('first','old1','토끼','인형','레트로',200,'2026-12-10','keep','비공개',0,x'ffd8ff',NULL);`);
+  });
+  for (const id of ["old1", "old2"]) {
+    const user = await call("login", "", "POST", credentials("원래 이름", id));
+    assert.equal(user.status, 200);
+    assert.equal(user.data.verificationRequired, false);
+    assert.equal(user.data.emailVerified, false);
+    assert.equal((await call("profile", user.cookie, "PATCH", profile("원래 이름"))).status, 200);
+    assert.equal((await call("goods", user.cookie, "POST", goodsData)).status, 200);
+  }
+  const items = (await call("rooms/old1")).data.items;
+  assert.equal(items.length, 1);
+  assert.equal(items[0].name, "토끼");
+  assert.equal((await call("register", "", "POST", credentials("원래 이름", "new"))).status, 409);
 });

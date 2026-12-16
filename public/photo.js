@@ -1,3 +1,4 @@
+import { editMask } from "./studio.js";
 // Keep a warm session between registrations. Release model memory when idle.
 let worker,
   idle,
@@ -79,41 +80,66 @@ async function foreground(source) {
   input.drawImage(source, 0, 0, side, side);
   const alpha = await segment(input.getImageData(0, 0, side, side).data);
   const image = input.createImageData(side, side);
-  let left = side,
-    top = side,
-    right = 0,
-    bottom = 0,
-    count = 0;
+  let count = 0;
   for (let y = 0; y < side; y++)
     for (let x = 0; x < side; x++) {
       const i = y * side + x;
       image.data[i * 4 + 3] = alpha[i];
       if (alpha[i] > 35) {
         count++;
-        left = Math.min(left, x);
-        right = Math.max(right, x);
-        top = Math.min(top, y);
-        bottom = Math.max(bottom, y);
       }
     }
   if (count < side * side * 0.008 || count > side * side * 0.99)
     throw new Error("no subject");
   input.putImageData(image, 0, 0);
-  const scaleX = source.width / side,
-    scaleY = source.height / side;
-  const cx = ((left + right + 1) * scaleX) / 2,
-    cy = ((top + bottom + 1) * scaleY) / 2;
-  const length = Math.ceil(
-    Math.max((right - left + 1) * scaleX, (bottom - top + 1) * scaleY) * 1.06,
-  );
-  const result = canvas(length, length);
-  const dx = length / 2 - cx,
-    dy = length / 2 - cy;
-  result.drawImage(source, dx, dy);
+  const result = canvas(source.width, source.height);
+  result.drawImage(source, 0, 0);
   result.globalCompositeOperation = "destination-in";
   result.imageSmoothingQuality = "high";
-  result.drawImage(input.canvas, dx, dy, source.width, source.height);
-  return encode(result.canvas, true);
+  result.drawImage(input.canvas, 0, 0, source.width, source.height);
+  return result.canvas;
+}
+
+function cropped(source) {
+  const {width, height} = source;
+  const pixels = source.getContext("2d").getImageData(0,0,width,height).data;
+  let left=width, right=-1, top=height, bottom=-1;
+  for (let y=0; y<height; y++) {
+    for (let x=0; x<width; x++) {
+      if (pixels[(y*width+x)*4+3] <= 35) continue;
+      left=Math.min(left,x);
+      right=Math.max(right,x);
+      top=Math.min(top,y);
+      bottom=Math.max(bottom,y);
+    }
+  }
+  if (right < left) throw new Error("empty");
+  const edge = Math.ceil(Math.max(right-left+1,bottom-top+1)*1.06);
+  const out = canvas(edge,edge);
+  out.drawImage(source, Math.round((edge-left-right-1)/2), Math.round((edge-top-bottom-1)/2));
+  return encode(out.canvas,true);
+}
+
+function enableEditor(form) {
+  const panel = form.querySelector(".photo-upload");
+  if (panel.querySelector(".manual-photo")) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "text-btn manual-photo";
+  button.textContent = "수동 편집";
+  panel.querySelector(".photo-modes").after(button);
+  button.onclick = () => {
+    const photo = form.photoState;
+    if (!photo || photo.busy) return;
+    const mask = photo.mode === "cutout" ? photo.mask : photo.source;
+    editMask(photo.source,mask,result => {
+      photo.cutout = cropped(result);
+      photo.mask = result;
+      panel.querySelector(".photo-modes").hidden = false;
+      setPhotoMode(form,"cutout");
+      panel.querySelector(".photo-status").textContent = "보정한 사진을 선택했어요.";
+    });
+  };
 }
 
 export function setPhotoMode(form, mode) {
@@ -166,6 +192,8 @@ export async function readPhoto(form, file) {
     for (let i = 3; i < pixels.length; i += 4) if (pixels[i] < 240) clear++;
     state.alpha = clear > 12;
     state.original = existing ? src : encode(ctx.canvas, state.alpha);
+    state.source = ctx.canvas;
+    enableEditor(form);
     preview.replaceChildren(new Image());
     preview.firstChild.alt = "굿즈 사진 미리보기";
     preview.firstChild.src = state.original;
@@ -181,7 +209,9 @@ export async function readPhoto(form, file) {
     }
     status.textContent = "기기에서 배경을 지우고 있어요…";
     try {
-      state.cutout = await foreground(ctx.canvas);
+      state.mask = await foreground(ctx.canvas);
+      if (!active()) return;
+      state.cutout = cropped(state.mask);
       if (!active()) return;
       controls.hidden = false;
       setPhotoMode(form, "cutout");
