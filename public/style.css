@@ -4171,3 +4171,94 @@ dialog[open] {
   .collector-card .picks { padding-left: 11px; }
   .collector-card .picks span { display: none; }
 }
+
+.display-bar .btn.primary svg { color: inherit; }
+.shelf-window { position: relative; overflow: hidden; isolation: isolate; }
+.shelf-window #stage { transform-origin: left top; touch-action: pan-y; }
+.shelf-window.enlarged #stage { touch-action: none; cursor: grab; }
+.zoom-controls {
+  position: relative;
+  background: white;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 3px 10px;
+  gap: 3px;
+}
+.zoom-controls::before {
+  content: "두 손가락으로 확대";
+  margin-right: auto;
+  padding-left: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (pointer: fine) {
+  .zoom-controls::before { content: "Ctrl + 휠로 확대"; }
+}
+.zoom-controls button {
+  height: 36px;
+  min-width: 38px;
+  border-radius: 12px;
+  color: var(--deep);
+  font-size: 19px;
+  font-weight: 700;
+}
+.zoom-controls button:disabled { opacity: .35; }
+.zoom-controls [data-zoom="reset"] {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  min-width: 55px;
+  background: var(--tint);
+  height: 30px;
+}
+.wall.milk { background-image: url("/assets/shelf-milk.svg"); }
+.wall.maple { background-image: url("/assets/shelf-maple.svg"); }
+.wall.flora { background-image: url("/assets/shelf-flora.svg"); }
+.wall.luna { background-image: url("/assets/shelf-luna.svg"); }
+.wall.palace { background-image: url("/assets/shelf-palace.svg"); }
+.room-form {display:block}
+.room-form > label {margin-bottom:14px}
+.room-form > strong {display:block;margin:0 0 9px;font-size:14px}
+.room-form .wall-preview.room {width:100%;max-height:175px}
+.room-form .wall-choices,.room-form:has(.adjust:not([hidden])) .wall-choices {
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:14px 10px;
+  margin:15px 0 8px;
+}
+.room-form .wall-choices button {min-width:0;font-size:12px;line-height:1.35}
+.room-form .wall-choices .wall,.room-form:has(.adjust:not([hidden])) .wall-choices .wall {
+  width:100%;
+  aspect-ratio:1.6;
+  background-size:100% 100%;
+}
+.room-form .wall-choices i {
+  position:absolute;
+  display:flex;
+  align-items:center;
+  gap:3px;
+  padding:3px 6px;
+  right:4px;
+  bottom:4px;
+  background:#291c32df;
+  color:white;
+  border-radius:8px;
+  font:600 11px Pretendard,sans-serif;
+}
+.room-form .wall-choices b {color:var(--deep)}
+.room-form .unlock-info:not(:empty) {
+  padding:10px;
+  color:var(--deep);
+  background:var(--tint);
+  border-radius:10px;
+  margin:10px 0;
+  text-align:center;
+  font-size:13px;
+}
+.room-form .wall-upload {margin-top:12px}
+@media(max-width:420px){
+  .room-form .wall-choices b {display:block}
+}
+#dialog:has(.nickname-row) .modal-head {display:none}
+.nickname-row {display:flex;align-items:flex-end;gap:10px}
+.nickname-row label {flex:1}
+.nickname-row .icon-btn {background:var(--tint);margin-bottom:2px}

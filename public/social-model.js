@@ -85,6 +85,12 @@ export function changePost(post, user, data, now = Date.now()) {
       check(!owner && index !== -1, "참여자만 나갈 수 있어요.", 403);
       post.members.splice(index, 1);
     }
+  } else if (action === "comment") {
+    check(post.kind === "feed", "소식에만 댓글을 남길 수 있어요.");
+    const message = field(data.message, 600, "댓글", true);
+    (post.comments ??= []).push({
+      id: crypto.randomUUID(), name: user.name, message, created: now,
+    });
   } else if (action === "note") {
     check(post.kind === "club" && post.members.includes(user.id),
       "가입한 모임에서만 글을 쓸 수 있어요.", 403);

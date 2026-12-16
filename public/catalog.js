@@ -28,6 +28,8 @@ export const accessLabels = {
   both: "구매·교환 가능",
 };
 export const backdrops = {
+  milk: "밀크 화이트",
+  maple: "내추럴 우드",
   ribbon: "딸기 리본",
   oak: "오크 선반",
   sage: "세이지 벽",

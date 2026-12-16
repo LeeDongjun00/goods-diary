@@ -1,11 +1,13 @@
+import { neighbors } from "./neighbors.js";
 const tabs = {
-  groups: { club: "모임", flash: "번개", feed: "피드" },
-  trade: { buy: "구매", sell: "판매", swap: "교환" },
+  groups: { club: "모임", flash: "번개" },
+  news: { feed: "소식" },
+  trade: { sell: "판매", buy: "구매", swap: "교환" },
 };
 const headings = {
   club: "우리 동네 모임",
   flash: "지금 만나는 번개",
-  feed: "자유 피드",
+  feed: "이웃 소식",
   buy: "구해요",
   sell: "팔아요",
   swap: "교환해요",
@@ -91,6 +93,8 @@ export function community({
   onlineHome,
   user,
   current,
+  openNews,
+  returnToNews,
 }) {
   let kind = "club",
     posts = [],
@@ -150,16 +154,26 @@ export function community({
       p.photo ||
       { flash: "/assets/banner-07.jpg", club: "/assets/banner-05.jpg" }[kind] ||
       "/assets/banner-03.jpg";
-    return `<div class="hub-image hue-${n} ${detail ? "hub-large" : ""} ${p.photoFit === "contain" ? "hub-product" : ""}"><img alt="" src="${esc(src)}">${p.kind === "flash" ? timer(p) : ""}</div>`;
+    return `<div class="hub-image hue-${n} ${detail ? "hub-large" : ""} ${p.photoFit === "contain" ? "hub-product" : ""}"><img alt="" src="${esc(src)}">${detail && p.kind === "flash" ? timer(p) : ""}</div>`;
   }
   function timer(p) {
     return `<span class="hub-time${closed(p) ? " ended" : ""}">${icon("bolt", 15)}<span data-end="${p.closed ? 0 : p.endsAt}">${countdown(p.closed ? 0 : p.endsAt - now())}</span></span>`;
   }
   function identity(p) {
-    return `<div class="hub-by"><i class="hue-${p.ownerName.codePointAt(0) % 4}">${esc(Array.from(p.ownerName)[0])}</i><strong>${esc(p.ownerName)}</strong><time>${when(p.created)}</time></div>`;
+    const room = onDevice && neighbors.find((r) => r.user.id === p.owner);
+    const avatar = room
+      ? `<img class="neighbor-avatar" src="${room.items[room.user.pick].photo}" alt="">`
+      : `<i class="hue-${p.ownerName.codePointAt(0) % 4}">${esc(Array.from(p.ownerName)[0])}</i>`;
+    return `<div class="hub-by">${avatar}<strong>${esc(p.ownerName)}</strong><time>${when(p.created)}</time></div>`;
   }
   function meta(p) {
-    return `<div class="hub-info">${p.place ? `<span>${icon("pin", 15)}${esc(p.place)}</span>` : ""}${gathering() ? `<span>${icon("group", 16)}${p.count} / ${p.capacity}명</span>` : ""}${kind === "flash" ? `<span>${icon("clock", 15)}${when(p.endsAt)}까지</span>` : ""}</div>`;
+    const count =
+      kind === "club" ? `총 ${p.count}명` : `${p.count}/${p.capacity}명`;
+    return `<div class="hub-info">
+      ${gathering() ? `<span class="member-count">${icon("group", 16)}${count}</span>` : ""}
+      ${p.place ? `<span>${icon("pin", 15)}${esc(p.place)}</span>` : ""}
+      ${kind === "flash" ? `<span>${icon("clock", 15)}${when(p.endsAt)}까지</span>` : ""}
+    </div>`;
   }
   const button = (text, act, id, cl = "btn small", extra = "") =>
     btn(text, "hub-" + act, cl, "", `data-id="${esc(id)}" ${extra}`);
@@ -186,25 +200,67 @@ export function community({
       kind === "flash" ? `data-until="${p.endsAt}"` : "",
     );
   }
+  function headline(p) {
+    if (p.title?.trim()) return p.title;
+    const line = Array.from(p.body.trim().split("\n")[0]);
+    return line.slice(0, 36).join("") + (line.length > 36 ? "…" : "");
+  }
+  function article(id) {
+    const p = get(id);
+    const back = button("소식 목록", "list", "", "news-back");
+    if (!p)
+      return `<section class="news-page">${back}<div class="empty"><h2>삭제되었거나 찾을 수 없는 소식이에요.</h2></div></section>`;
+    const comments = p.comments ?? [];
+    return `<article class="news-page">
+      <header>${back}${mine(p) ? button("글 삭제", "delete", p.id, "text-btn") : ""}</header>
+      <section class="news-post"><h1>${esc(headline(p))}</h1>${identity(p)}
+      <p class="news-body">${esc(p.body)}</p>${photo(p, true)}</section>
+      <section class="news-comments"><h2>댓글 <b>${comments.length}</b></h2>
+      ${comments.map((c) => `<div class="news-comment"><strong>${esc(c.name)}</strong><time>${when(c.created)}</time><p>${esc(c.message)}</p></div>`).join("") || '<p class="news-first">첫 댓글을 남겨 보세요.</p>'}
+      <form data-hub-form="comment" data-id="${p.id}">
+        <label for="comment-body">${onDevice ? "이 기기에만 저장되는 댓글" : "공개 댓글"}</label>
+        <div><textarea id="comment-body" name="message" rows="2" required maxlength="600" placeholder="댓글을 입력해 주세요"></textarea>
+        <button class="btn primary" type="submit">등록</button></div>
+        <p class="form-error" role="alert"></p>
+      </form></section></article>`;
+  }
   function card(p) {
-    const heading = kind === "feed" ? "피드 글" : p.title;
-    const groupTag =
-      p.topic || (kind === "flash" ? "일회성 번개" : "정기 모임");
-    const offers = p.offers || [];
-    const requests = mine(p)
-      ? offers.filter((t) => t.status === "pending").length
-      : 0;
-    return `<article class="hub-card">
-    <button type="button" class="hub-open" data-act="hub-detail" data-id="${p.id}" aria-label="${esc(heading)} 상세">
-      ${kind === "feed" ? identity(p) : ""}${photo(p)}
-      <div class="hub-copy">
-      ${gathering() ? `<div class="hub-tag">${esc(groupTag)}${p.joined && !mine(p) ? " · 참여 중" : ""}</div>` : ""}
-      ${trade() ? `<div class="hub-tag">${closed(p) ? "거래 완료" : mine(p) ? "내 글" : label()}${requests ? " · 새 제안 " + requests : ""}${!mine(p) && offers.length ? " · " + status[offers.at(-1).status] : ""}</div>` : ""}
-      ${kind !== "feed" ? `<h3>${esc(p.title)}</h3>` : ""}
-      ${trade() ? `<strong class="hub-price">${price(p)}</strong>` : ""}
-      <p>${esc(p.body)}</p>${meta(p)}</div></button>
-    ${kind === "feed" ? "" : `<footer>${identity(p)}${gathering() ? join(p) : button("상세 보기", "detail", p.id, "text-btn")}</footer>`}
-  </article>`;
+    const heading = kind === "feed" ? headline(p) : p.title;
+    const open = `<button type="button" class="hub-open" data-act="hub-detail" data-id="${p.id}" aria-label="${esc(heading)} 상세">`;
+    if (gathering()) {
+      const topic = p.topic || (kind === "club" ? "정기 모임" : "일회성 번개");
+      return `<article class="hub-card gathering">
+        ${open}<div class="meet-top">${photo(p)}
+        <div class="meet-info"><div class="hub-tag">${esc(topic)}${p.joined && !mine(p) ? " · 참여 중" : ""}</div>
+        <h3>${esc(p.title)}</h3>${meta(p)}</div></div>
+        <div class="hub-copy">${kind === "flash" ? timer(p) : ""}<p>${esc(p.body)}</p></div></button>
+        <footer>${identity(p)}${join(p)}</footer></article>`;
+    }
+    if (trade()) {
+      const offers = p.offers || [];
+      const pending = offers.filter((t) => t.status === "pending").length;
+      const badge = closed(p)
+        ? "거래 완료" +
+          (!mine(p) && offers.length
+            ? " · " + status[offers.at(-1).status]
+            : "")
+        : mine(p)
+          ? pending
+            ? "새 제안 " + pending
+            : "내 글"
+          : offers.length
+            ? status[offers.at(-1).status]
+            : label();
+      return `<article class="hub-card listing">
+        ${open}<div class="listing-photo">${photo(p)}<span class="hub-tag">${badge}</span></div>
+        <div class="hub-copy"><h3>${esc(p.title)}</h3><strong class="hub-price">${price(p)}</strong>
+        ${kind === "swap" ? `<p>${esc(p.body)}</p>` : ""}${meta(p)}${identity(p)}</div></button></article>`;
+    }
+    return `<article class="hub-card news-row">${open}${photo(p)}
+      <div class="news-summary"><h3>${esc(heading)}</h3>
+      <div class="news-by"><strong>${esc(p.ownerName)}</strong><time>${when(p.created)}</time>
+        <span aria-label="댓글 ${p.comments?.length ?? 0}개">${icon("comment", 15)} ${p.comments?.length ?? 0}</span>
+      </div>${p.body.trim()===heading?"":`<p>${esc(p.body)}</p>`}</div></button></article>`;
   }
   function visible(p) {
     return (
@@ -229,17 +285,22 @@ export function community({
     query = e.target.value;
     document.querySelector(".hub-grid").innerHTML = listContent();
   });
-  function html() {
-    return `<section class="hub" data-kind="${kind}">
-    <nav aria-label="${trade() ? "트레이드" : "모임"} 하위 메뉴" class="hub-nav">${Object.entries(
-      tabs[current()],
-    )
+  function subnav() {
+    const page = current() === "boards" ? "trade" : current();
+    if (page !== "trade" && page !== "groups") return "";
+    const links = Object.entries(tabs[page]);
+    if (page === "trade") links.push(["boards", "도전뽑기"]);
+    const selected = current() === "boards" ? "boards" : kind;
+    return `<nav aria-label="${page === "trade" ? "트레이드" : "모임"} 하위 메뉴" class="hub-nav">${links
       .map(
         ([k, title]) =>
-          `<a href="#${current()}/${k}" ${k === kind ? 'aria-current="page"' : ""}>${title}</a>`,
+          `<a href="#${k === "boards" ? k : page + "/" + k}" ${k === selected ? 'aria-current="page"' : ""}>${title}</a>`,
       )
-      .join("")}</nav>
-    ${onDevice ? `<div class="hub-local"><span>기기 체험용 · 이 기기에만 저장돼요</span><a href="${onlineHome}#${current()}/${kind}">온라인 연결 ${icon("right", 13)}</a></div>` : ""}
+      .join("")}</nav>`;
+  }
+  function html() {
+    return `<section class="hub" data-kind="${kind}">
+    ${onDevice ? `<div class="hub-local"><span>기기 체험용 · 이 기기에만 저장돼요</span><a href="${onlineHome}#${kind === "feed" ? "news" : current() + "/" + kind}">온라인 연결 ${icon("right", 13)}</a></div>` : ""}
     <header><h2>${headings[kind]}</h2>${btn(createText[kind], "hub-create", "btn primary small", "plus")}</header>
     <label class="hub-search">${icon("search", 17)}<input type="search" id="hub-search" aria-label="게시글 검색" value="${esc(query)}" placeholder="${gathering() ? "동네, 관심사, 모임 이름 검색" : "제목, 내용, 닉네임 검색"}"></label>
     <div class="hub-filter">${Object.entries(filters())
@@ -302,7 +363,7 @@ export function community({
   }
   function detail(p) {
     modal(
-      kind === "feed" ? "피드" : p.title,
+      kind === "feed" ? "소식" : p.title,
       `<div class="hub-detail" data-post="${p.id}">
     ${identity(p)}${photo(p, true)}
     ${trade() ? `<strong class="hub-price">${closed(p) ? "거래 완료 · " : ""}${price(p)}</strong>` : ""}
@@ -334,7 +395,7 @@ export function community({
       <button type="button" hidden class="hub-remove">사진 빼기</button>
       <small>${kind === "feed" ? "글만 올려도 돼요." : "사진을 선택하지 않으면 기본 이미지가 표시돼요."}</small>
     </div>
-    ${kind === "feed" ? "" : `<label>${kind === "club" ? "모임 이름" : flash ? "번개 이름" : "제목"}<input name="title" required maxlength="60" placeholder="${flash ? "예) 오늘 저녁 홍대 가챠숍 한 바퀴" : kind === "club" ? "예) 주말 포카 교환 모임" : "굿즈 이름과 핵심 조건"}"></label>`}
+    ${kind === "feed" ? '<label>제목<input name="title" required maxlength="60" placeholder="어떤 이야기를 나누고 싶으세요?"></label>' : `<label>${kind === "club" ? "모임 이름" : flash ? "번개 이름" : "제목"}<input name="title" required maxlength="60" placeholder="${flash ? "예) 오늘 저녁 홍대 가챠숍 한 바퀴" : kind === "club" ? "예) 주말 포카 교환 모임" : "굿즈 이름과 핵심 조건"}"></label>`}
     <label>${flash ? "번개 목적" : kind === "club" ? "모임 소개" : "내용"}<textarea name="body" required maxlength="2000" rows="${kind === "feed" ? 6 : 3}" placeholder="${hint[kind]}"></textarea></label>
     ${kind === "feed" ? "" : `<label>${gathering() ? "지역 · 장소" : "거래 지역 (선택)"}<input name="place" ${gathering() ? "required" : ""} maxlength="60" placeholder="예) 성수역 3번 출구"></label>`}
     ${gathering() ? `<div class="form-cols"><label>관심사 (선택)<input name="topic" maxlength="30" placeholder="예) 포켓몬"></label><label>정원 (주최자 포함)<input name="capacity" type="number" inputmode="numeric" min="2" max="100" value="${flash ? 5 : 20}" required></label></div>` : ""}
@@ -420,8 +481,17 @@ export function community({
     if (token !== revision || !active()) return;
     const reopen =
       !deleting && document.querySelector("#dialog[open] .hub-detail");
-    if (deleting) close();
+    if (deleting) {
+      close();
+      if (kind === "feed") return returnToNews();
+    }
     await refresh(reopen ? id : null, token);
+    if (action === "comment") {
+      document
+        .querySelector(".news-comment:last-of-type")
+        ?.scrollIntoView({ block: "nearest" });
+      return;
+    }
     if (!reopen)
       toast(
         {
@@ -445,10 +515,11 @@ export function community({
       return;
     }
     if (a === "refresh") return refresh();
-    if (a === "detail") return refresh(id);
+    if (a === "list") return returnToNews();
+    if (a === "detail") return kind === "feed" ? openNews(id) : refresh(id);
     if (!guard()) return;
     if (a === "create") return compose();
-    if (a === "back") return detail(get(id));
+    if (a === "back") return kind === "feed" ? close() : detail(get(id));
     const warnings = {
       delete: "글과 관련 기록을 삭제할까요?",
       close: trade()
@@ -481,6 +552,8 @@ export function community({
     const a = form.dataset.hubForm;
     if (a !== "create")
       return change(form.dataset.id, a, { message: b.message });
+    if (kind === "feed" && !b.title?.trim())
+      throw Error("제목을 입력해 주세요.");
     const data = { ...b, kind, photo: form.photo || null };
     if (gathering()) data.capacity = Number(b.capacity);
     if (kind === "flash") {
@@ -495,6 +568,7 @@ export function community({
     filter = "all";
     query = "";
     close();
+    if (kind === "feed") return openNews(result.id);
     await refresh(result.id, token);
   }
   function tick() {
@@ -519,5 +593,5 @@ export function community({
   }
   setInterval(tick, 250);
   document.addEventListener("visibilitychange", tick);
-  return { active, kindFor, label, set, html, action, submit };
+  return { active, kindFor, label, set, subnav, html, article, action, submit };
 }

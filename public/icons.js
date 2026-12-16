@@ -1,4 +1,5 @@
 const paths = {
+  comment: '<path d="M21 11a9 9 0 0 1-9 9 10 10 0 0 1-4-1l-5 2 1.4-5A9 9 0 1 1 21 11Z"/><path d="M8 11h.1m3.9 0h.1m3.9 0h.1"/>',
   group: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-2a7 5 0 0 1 14 0v2M15 5a3.5 3.5 0 0 1 0 7m3 2q4 1 4 6"/>',
   bolt: '<path d="M14 2 4 14h7l-1 8 10-13h-7Z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',

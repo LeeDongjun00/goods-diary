@@ -172,3 +172,39 @@ test("피드 사진은 삭제와 함께 만료되고 가입 확인 전에는 쓸
   const pending = await fresh.register("pending");
   assert.equal((await fresh.post(pending, data)).status, 403);
 });
+
+test("소식 댓글은 인증 후 작성하고 재시작과 삭제 시 소식에 따른다",async t=>{
+ const {register,post,edit,list,restart,call}=await service(t);
+ const writer=await register("paper"),other=await register("memo");
+ const {id}=(await post(writer,{kind:"feed",title:"글만",body:"본문"})).data;
+ const comment=(cookie,message)=>edit(cookie,id,"comment",{message,name:"위조"});
+ assert.equal((await comment("","댓글")).status,401);
+ for(const invalid of ["   ","한".repeat(601)])assert.equal((await comment(other,invalid)).status,400);
+ const room=(await post(writer,club)).data;
+ assert.equal((await edit(writer,room.id,"comment",{message:"잘못된 요청"})).status,400);
+ assert.equal((await edit(writer,id,"note",{message:"다른 글"})).status,403);
+ await Promise.all([comment(writer,"첫 댓글"),comment(other,"<태그>")]);
+ await restart();
+ const [news]=await list("feed");
+ assert.equal(news.comments.length,2);
+ assert.equal(news.comments.find(c=>c.message==="<태그>").name,"memo");
+ assert.equal(news.photo,null);
+ assert.equal((await call("social/"+id,other,"DELETE")).status,403);
+ assert.equal((await call("social/"+id,writer,"DELETE")).status,200);
+ assert.deepEqual(await list("feed"),[]);
+ assert.equal((await comment(other,"삭제 뒤")).status,404);
+ const fresh=await service(t,true);
+ const pending=await fresh.register("unverified");
+ assert.equal((await fresh.edit(pending,id,"comment",{message:"확인 전"})).status,403);
+});
+
+test("전시룸 기본 세 테마만 신규 단계에서 저장할 수 있다",async t=>{
+ const {register,call}=await service(t);
+ const c=await register("collector");
+ const save=theme=>call("profile",c,"PATCH",{name:"collector",roomName:"선반",public:true,theme});
+ for(const theme of ["milk","maple","oak"])assert.equal((await save(theme)).data.theme,theme);
+ for(const theme of ["flora","luna","palace"])assert.equal((await save(theme)).status,400);
+ const {user}= (await call("me",c)).data;
+ assert.equal(user.theme,"oak");
+ assert.equal(user.public,true);
+});
