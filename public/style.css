@@ -4088,3 +4088,86 @@ dialog[open] {
   .shelf-tools b {min-width:28px}
   .display-bar {flex-wrap:wrap}
 }
+
+.collector-card {
+  display: grid;
+  grid-template-columns: minmax(210px, 24%) minmax(0, 1fr);
+  align-items: center;
+  margin-top: 16px;
+  padding: 14px 18px;
+  border: 1px solid var(--tint-strong);
+  border-radius: 20px;
+  background: linear-gradient(105deg, var(--tint), white 83%);
+}
+.collector-info {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  gap: 5px 12px;
+  align-items: center;
+  text-align: left;
+  padding-right: 18px;
+}
+.collector-info img {
+  grid-row: span 3;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 50%;
+  background: white;
+  border: 2px solid white;
+  box-shadow: 0 2px 6px var(--tint-strong);
+}
+.collector-info strong {
+  font-size: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.collector-info span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font: 600 12px Pretendard, sans-serif;
+}
+.collector-info b {
+  color: var(--deep);
+  font-weight: 850;
+}
+.collector-info progress {
+  height: 7px;
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: white;
+}
+.collector-info progress::-webkit-progress-bar { background: white; }
+.collector-info progress::-webkit-progress-value {
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent), #ffbf75));
+  border-radius: 6px;
+}
+.collector-card .picks {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 0 18px;
+  background: transparent;
+  border: none;
+  border-left: 1px solid var(--tint-strong);
+  border-radius: 0;
+}
+.collector-card .pick-title { justify-self: start; }
+.collector-card .picks > div { min-height: 46px; padding: 2px; }
+.collector-card .picks img { object-fit: contain; background: white; }
+.collector-card .picks small { color: var(--muted); }
+@media (max-width: 640px) {
+  .collector-card { grid-template-columns: 40% minmax(0, 1fr); padding: 12px; }
+  .collector-info { grid-template-columns: 32px minmax(0,1fr); gap: 6px; padding-right: 11px; }
+  .collector-info img { grid-row: auto; }
+  .collector-info strong { font-size: 14px; }
+  .collector-info span, .collector-info progress { grid-column: 1 / -1; font-size: 11px; }
+  .collector-card .picks { padding-left: 11px; }
+  .collector-card .picks span { display: none; }
+}

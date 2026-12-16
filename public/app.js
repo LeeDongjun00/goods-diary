@@ -315,10 +315,18 @@ function home() {
     : s.user
       ? ""
       : '<span class="sample-tag">예시 컬렉션</span>';
-  const favRail =
-    favorites.length && s.user
-      ? `<section class="picks" aria-label="최애 바로가기"><button data-act="filter" data-val="즐겨찾기" class="pick-title">${I("heart", 17)} 최애 픽 ${I("right", 13)}</button><div>${favorites.map((g) => `<button data-act="detail" data-id="${g.id}" aria-label="${esc(g.name)}"><img src="${g.photo}" alt="" loading="lazy"><span>${esc(g.name)}</span></button>`).join("")}</div></section>`
-      : "";
+  const xp = sampling() ? 68 : 0;
+  const favRail = s.user
+    ? `<section class="collector-card" aria-label="내 프로필과 최애 픽">
+      <button class="collector-info" data-act="profile" aria-label="${esc(s.user.name)} 프로필">
+        <img src="/assets/headphone-cat.png" alt="">
+        <strong>${esc(s.user.name)}</strong>
+        <span><b>Lv.${sampling() ? 7 : 1}</b> ${xp} / 100 XP</span>
+        <progress aria-label="경험치" value="${xp}" max="100"></progress>
+      </button>
+      <section class="picks" aria-label="최애 바로가기"><button data-act="filter" data-val="즐겨찾기" class="pick-title">${I("heart", 17)} 최애 픽 ${I("right", 13)}</button><div>${favorites.length ? favorites.map((g) => `<button data-act="detail" data-id="${g.id}" aria-label="${esc(g.name)}"><img src="${g.photo}" alt="" loading="lazy"><span>${esc(g.name)}</span></button>`).join("") : "<small>하트를 눌러 최애를 담아 보세요</small>"}</div></section>
+    </section>`
+    : "";
   return `<section class="hero">
    <div class="wall"></div><div class="hero-copy">
      <h1>${esc(s.user?.roomName || "나의 작은 수집방")}</h1>
@@ -392,7 +400,7 @@ function results() {
         ? "표시할 최애가 없어요"
         : "찾으시는 굿즈가 없어요",
       s.filter === "즐겨찾기"
-        ? "굿즈에 하트를 누르면 홈에 최애 픽이 생겨요."
+        ? "굿즈에 하트를 누르면 홈의 최애 픽에 추가돼요."
         : "검색어나 분류를 바꿔 보세요.",
       btn("전체 굿즈 보기", "reset"),
     );
