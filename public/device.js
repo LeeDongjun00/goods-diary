@@ -1,7 +1,8 @@
+import { canUseShelf, score, levelFor } from "./progress.js";
 import { categoryName } from "./categories.js";
 import { sampleSent } from "./sent-demo.js";
 import { socialDemo } from "./social-demo.js";
-import { backdrops, demoItems, categories, displaySizes, roomDecor, validProps } from "./catalog.js";
+import { demoItems, categories, displaySizes, roomDecor, validProps } from "./catalog.js";
 import {
   createBoard,
   updateBoard,
@@ -289,6 +290,18 @@ async function sampleBoards(path, method, data) {
   });
 }
 
+// Read after the queued writes so that a failed layout cannot grant XP.
+function saveProgress(tx, onReady) {
+  const settings = tx.objectStore("settings");
+  const previous = settings.get("xp");
+  const items = tx.objectStore("goods").getAll();
+  items.onsuccess = () => {
+    const xp = score(items.result.length,items.result.filter(g => g.placement).length);
+    if (previous.result == null || xp > previous.result) settings.put(xp, "xp");
+    onReady?.(Math.max(previous.result ?? 0, xp));
+  };
+}
+
 const withSize = (item) => ({ displaySize: "medium", ...item });
 
 export async function deviceApi(path, method, data) {
@@ -339,42 +352,45 @@ export async function deviceApi(path, method, data) {
       },
     );
   }
-  if (path === "me") {
-    const user = await transaction("settings", "readonly", (store, finish) => {
+  if (path === "me" || path === "profile") {
+    const updating = path === "profile";
+    const user = await transaction(["settings", "goods"],"readwrite",(store,finish,tx,fail) => {
       const read = store.get("profile");
       const rows = store.get("shelfRows");
       const decor = store.get("decor");
       const props = store.get("props");
-      props.onsuccess = () => finish({
-        props: props.result ?? [],
-        ...initialProfile, ...read.result,
-        theme: read.result?.theme ?? initialProfile.theme,
-        shelfRows: rows.result ?? 2,
-        decor: decor.result ?? "plain",
-      });
+      const progress = store.get("xp");
+      progress.onsuccess = () => {
+        function load(xp) {
+          const profile = {bio:"",pickId:"",avatar:"", ...initialProfile, ...read.result};
+          if (updating) {
+            for (const key of ["name","roomName","theme","bio","pickId"])
+              if (data[key] !== undefined) profile[key] = data[key].trim();
+            if (data.avatar !== undefined) profile.avatar = data.avatar || "";
+            if (!profile.name || !profile.roomName || profile.name.length > 24 ||
+                profile.bio.length > 100 || profile.roomName.length > 44)
+              return fail(Error("프로필 입력 내용을 확인해 주세요."));
+            if (!canUseShelf(profile.theme,xp)) return fail(Error("아직 사용할 수 없는 선반이에요."));
+          }
+          function complete() {
+            if (updating) store.put(profile,"profile");
+            finish({...profile, xp, level:levelFor(xp), props:props.result ?? [],
+              shelfRows:rows.result ?? 2, decor:decor.result ?? "plain"});
+          }
+          if (!profile.pickId) return complete();
+          const goods = tx.objectStore("goods");
+          const item = goods.get(profile.pickId);
+          item.onsuccess = () => {
+            if (!item.result) profile.pickId = "";
+            else if (updating && !item.result.favorite) goods.put({...item.result,favorite:true});
+            complete();
+          };
+        }
+        if (progress.result != null) return load(progress.result);
+        saveProgress(tx, load);
+      };
     });
-    return { user };
-  }
-  if (path === "profile") {
-    if (!Object.hasOwn(backdrops, data.theme)) throw new Error("사용할 수 없는 선반이에요.");
-    const profile = {
-      ...initialProfile,
-      name: data.name.trim(),
-      roomName: data.roomName.trim(),
-      theme: data.theme,
-    };
-    if (!profile.name || !profile.roomName)
-      throw new Error("닉네임과 전시룸 이름을 입력해 주세요.");
-    return transaction("settings", "readwrite", (store, finish) => {
-      store.put(profile, "profile");
-      const rows = store.get("shelfRows");
-      const decor = store.get("decor");
-      const props = store.get("props");
-      props.onsuccess = () => finish({
-        props: props.result ?? [],
-        ...profile, shelfRows: rows.result ?? 2, decor: decor.result ?? "plain",
-      });
-    });
+    return updating ? user : {user};
   }
   if (path === "requests" || path === "rooms") return [];
   if (path === "ledger" && method === "GET") {
@@ -456,11 +472,13 @@ export async function deviceApi(path, method, data) {
       if (props !== undefined) tx.objectStore("settings").put(props, "props");
       if (decor !== undefined) tx.objectStore("settings").put(decor, "decor");
       if (rows !== undefined) tx.objectStore("settings").put(rows, "shelfRows");
+      let pending = data.placements.length;
       for (const { id, placement } of data.placements) {
         const read = store.get(id);
         read.onsuccess = () => {
           if (!read.result) return tx.abort();
           store.put({ ...read.result, placement });
+          if (--pending === 0) saveProgress(tx);
         };
       }
       finish({});
@@ -475,7 +493,7 @@ export async function deviceApi(path, method, data) {
     if (!details.name.trim() || !details.photo)
       throw new Error("이름과 사진을 입력해 주세요.");
     return transaction(
-      ["goods", "entries"],
+      ["goods", "entries", "settings"],
       "readwrite",
       (goods, finish, tx) => {
         if (purchaseId) {
@@ -496,6 +514,7 @@ export async function deviceApi(path, method, data) {
           favorite: false,
           placement: null,
         });
+        saveProgress(tx);
         finish({ id });
       },
     );
@@ -504,9 +523,18 @@ export async function deviceApi(path, method, data) {
     const id = path.slice(6);
     if (method === "PUT" && !data.name.trim())
       throw new Error("굿즈 이름을 입력해 주세요.");
-    return transaction("goods", "readwrite", (store, finish) => {
-      if (method === "DELETE") store.delete(id);
-      else {
+    return transaction(["goods","settings"], "readwrite", (store, finish, tx) => {
+      if (method === "DELETE") {
+        store.delete(id);
+      }
+      if (method === "DELETE" || data.favorite === false) {
+        const settings = tx.objectStore("settings");
+        const profile = settings.get("profile");
+        profile.onsuccess = () => {
+          if (profile.result?.pickId === id) settings.put({...profile.result,pickId:""},"profile");
+        };
+      }
+      if (method !== "DELETE") {
         const read = store.get(id);
         read.onsuccess = () => {
           if (!read.result) {

@@ -208,3 +208,59 @@ test("전시룸 기본 세 테마만 신규 단계에서 저장할 수 있다",a
  assert.equal(user.theme,"oak");
  assert.equal(user.public,true);
 });
+
+test("수집과 전시 최고 기록, 선반 해금, 프로필과 대표 최애의 공개 범위", async t => {
+  const { register, call, restart } = await service(t);
+  const a = await register("sora"), b = await register("min");
+  const patch = data => call("profile", a, "PATCH", data);
+  const me = async () => (await call("me", a)).data.user;
+  const photo = "data:image/jpeg;base64,/9j/2Q==";
+  const item = { name:"별", category:"인형", series:"달", price:80, date:"2026-01-01",
+    mode:"keep", note:"비밀", visible:true, photo };
+  const ids = [];
+  assert.equal((await patch({xp:999, level:9,theme:"palace"})).status,400);
+  for (let i=0; i<17; i++) {
+    const r = await call("goods",a,"POST",item);
+    assert.equal(r.status,200);
+    ids.push(r.data.id);
+  }
+  const user = await me();
+  assert.equal(user.xp,340);
+  assert.equal(user.level,4);
+  assert.equal((await patch({theme:"flora"})).status,200);
+  assert.equal((await patch({theme:"luna"})).status,400);
+  const layout = n => call("layout",a,"PUT",{placements:ids.slice(0,n).map(id=>({id,placement:{x:50,y:60,size:20}}))});
+  assert.equal((await layout(6)).status,200);
+  assert.equal((await patch({theme:"luna"})).status,200);
+  await layout(6);
+  assert.equal((await me()).xp,400);
+  await layout(16);
+  assert.equal((await patch({theme:"palace",bio:"달 수집가",avatar:photo,pickId:ids[0],public:true})).status,200);
+  assert.equal((await call("profile",b,"PATCH",{pickId:ids[0]})).status,400);
+  await restart();
+  const room = async () => (await call("rooms/"+user.id,b)).data.user;
+  const profile = await room();
+  assert.equal(profile.level,6);
+  assert.equal(profile.theme,"palace");
+  assert.equal(profile.bio,"달 수집가");
+  assert.deepEqual(profile.pick,{id:ids[0],name:"별"});
+  assert.equal(profile.xp,undefined);
+  assert.equal(profile.email,undefined);
+  assert.equal((await call(profile.avatar.slice(5),b)).status,200);
+  assert.equal((await call("rooms",b)).data[0].pick.id,ids[0]);
+  await call("goods/"+ids[0],a,"PUT",{...item,visible:false});
+  assert.equal((await room()).pick,null);
+  assert.equal((await patch({pickId:ids[0]})).status,400);
+  await patch({pickId:ids[1]});
+  assert.ok((await call("goods",a)).data.find(g=>g.id===ids[1]).favorite);
+  await call("goods/"+ids[1],a,"PATCH",{favorite:false});
+  assert.equal((await room()).pick,null);
+  await patch({pickId:ids[1]});
+  await call("goods/"+ids[1],a,"DELETE");
+  assert.equal((await me()).pickId,"");
+  assert.equal((await me()).xp,500);
+  await patch({public:false});
+  assert.equal((await call(profile.avatar.slice(5),b)).status,404);
+  assert.equal((await call("rooms/"+user.id,b)).status,404);
+  assert.equal((await patch({avatar:null})).data.avatar,"");
+});
