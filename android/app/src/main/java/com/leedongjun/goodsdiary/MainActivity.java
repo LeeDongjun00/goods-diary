@@ -1,4 +1,4 @@
-package com.leedongjun.mygoods;
+package com.leedongjun.goodsdiary;
 
 import android.app.Activity;
 import android.content.ClipData;
@@ -26,6 +26,7 @@ public final class MainActivity extends Activity {
     private static final String HOME = "https://" + HOST + "/";
     private static final int PICK_IMAGE = 42;
     private WebView app;
+    private final RoomExport exports = new RoomExport(this);
     private ValueCallback<Uri[]> pending;
     private Uri cameraOutput;
     private File picture;
@@ -48,7 +49,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        settings.setUserAgentString(settings.getUserAgentString() + " MyGoodsAndroid/1");
+        settings.setUserAgentString(settings.getUserAgentString() + " GoodsDiaryAndroid/1");
         app.setWebViewClient(new Client());
         app.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
@@ -104,6 +105,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (exports.handleResult(request, result, data)) return;
         if (request != PICK_IMAGE || pending == null) return;
         Uri uri = null;
         if (result == RESULT_OK) {
@@ -115,10 +117,11 @@ public final class MainActivity extends Activity {
         finishSelection(uri);
     }
 
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed() { handleBack(); }
 
     private void handleBack() {
-        app.evaluateJavascript("(()=>{const d=document.querySelector('dialog[open]');"
+        app.evaluateJavascript("(()=>{const d=document.querySelector('dialog.studio[open]')||document.querySelector('dialog[open]');"
                 + "if(d){d.close();return true}return false})()", closed -> {
             if ("true".equals(closed)) return;
             if (app.canGoBack()) app.goBack();
@@ -135,6 +138,15 @@ public final class MainActivity extends Activity {
     }
 
     private class Client extends WebViewClient {
+        @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+            exports.close();
+        }
+
+        @Override public void onPageFinished(WebView view, String url) {
+            Uri uri = Uri.parse(url);
+            if ((local(uri) || server(uri)) && url.equals(view.getUrl())) exports.connect(view, uri);
+        }
+
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             return !local(request.getUrl()) && !server(request.getUrl());
         }
@@ -174,6 +186,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onDestroy() {
         finishSelection(null);
+        exports.close();
         app.destroy();
         super.onDestroy();
     }
