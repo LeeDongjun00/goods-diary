@@ -3,6 +3,8 @@ function requireValid(ok, message, status = 409) {
   if (!ok) throw Object.assign(new Error(message), { status });
 }
 
+export const gradeAt = (index) => "ABCDE"[index] || "";
+
 export function createBoard(user, data, available) {
   const { title, price, items } = data;
   requireValid(
@@ -23,13 +25,21 @@ export function createBoard(user, data, available) {
     "서로 다른 굿즈를 2~60개 골라 주세요.",
     400,
   );
-  const prizes = items.map((id) => {
+  const labels = data.labels ?? [];
+  requireValid(
+    Array.isArray(labels) &&
+      labels.length <= Math.min(5, items.length) &&
+      labels.every((label) => typeof label === "string" && label.length <= 60),
+    "등급별 경품 이름은 60자 안으로 적어 주세요.",
+    400,
+  );
+  const prizes = items.map((id, index) => {
     const g = available.find((item) => item.id === id);
     requireValid(
       g && !g.boardId,
       "선택한 굿즈가 다른 거래나 뽑기에 사용 중이에요.",
     );
-    return { id, name: g.name, slot: null };
+    return { id, name: g.name, label: labels[index]?.trim() || "", slot: null };
   });
   return {
     id: crypto.randomUUID(),
@@ -132,20 +142,30 @@ export function viewBoard(board, user, ownerName, photo) {
     ownerName,
     tickets,
     available: availableCount(board),
-    prizes: board.prizes.map((p) => ({ ...p, photo: photo(p.id) })),
+    prizes: board.prizes.map((p, index) => ({
+      ...p,
+      grade: gradeAt(index),
+      photo: photo(p.id),
+    })),
   };
 }
 
 export function ticketRequests(board) {
-  return board.tickets.map((t) => ({
-    ...t,
-    owner: board.owner,
-    ownerName: board.ownerName,
-    kind: "draw",
-    board: board.id,
-    goodsName: board.title,
-    message: t.slot
-      ? t.slot + "번 · " + board.prizes.find((p) => p.slot === t.slot).name
-      : "1회 " + board.price.toLocaleString("ko-KR") + "원 · 한 장 신청",
-  }));
+  return board.tickets.map((t) => {
+    const won = t.slot && board.prizes.find((p) => p.slot === t.slot);
+    return {
+      ...t,
+      owner: board.owner,
+      ownerName: board.ownerName,
+      kind: "draw",
+      board: board.id,
+      topPrize: board.prizes[0],
+      goodsName: board.title,
+      message: won
+        ? [t.slot + "번", won.grade && won.grade + "상", won.label || won.name]
+            .filter(Boolean)
+            .join(" · ")
+        : "1회 " + board.price.toLocaleString("ko-KR") + "원 · 한 장 신청",
+    };
+  });
 }

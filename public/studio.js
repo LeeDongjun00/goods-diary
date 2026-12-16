@@ -1,3 +1,4 @@
+import { restOnShelf } from "./shelf.js";
 function bitmap(w, h) {
   const canvas = document.createElement("canvas");
   canvas.width = w;
@@ -189,20 +190,17 @@ function fill(ctx, image, x,y,w,h, contain=false, ax=.5, ay=.5, factor=1) {
   ctx.drawImage(image, x+(w-dw)*ax, y+(h-dh)*ay, dw, dh);
 }
 
-function round(ctx, x,y,size,ratio) {
-  ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(x,y,size,size,size*ratio);
-  else ctx.rect(x,y,size,size);
-}
-
 async function compose(stage) {
   const wall = stage.querySelector(".wall") || stage;
   const css = getComputedStyle(wall);
-  const {width,height} = stage.getBoundingClientRect();
-  const scale = 1920 / width;
-  const ctx = bitmap(1920, Math.round(height*scale));
+  const {width} = stage.getBoundingClientRect();
+  if (!width) throw Error();
+  const extra = Math.max(0, Math.min(28, (Number.parseInt(stage.dataset.rows, 10) || 2) - 2));
+  const height = width / 1.6 * (1 + extra * .39);
+  const scale = 1920 / Math.max(width, height);
+  const ctx = bitmap(Math.round(width*scale), Math.round(height*scale));
   const bg = wall.querySelector(":scope > img");
-  const art = [...stage.querySelectorAll(".art img")];
+  const art = [...stage.querySelectorAll(".ambience, .art img")];
   const backdrop = bg || new Image();
   if (!bg) {
     const src = css.backgroundImage.match(/^url\(["']?([^"')]+)/)?.[1];
@@ -211,7 +209,7 @@ async function compose(stage) {
   }
   await Promise.all([backdrop,...art].map(img => img.decode()));
   if (!stage.isConnected) throw Error();
-  ctx.scale(scale,scale);
+  ctx.scale(ctx.canvas.width / width, ctx.canvas.height / height);
   ctx.save();
   ctx.fillStyle = css.backgroundColor;
   ctx.fillRect(0,0,width,height);
@@ -222,29 +220,42 @@ async function compose(stage) {
     fill(ctx,bg,0,0,width,height,false,x,y,parseFloat(bg.style.transform.slice(6)) || 1);
   } else {
     if (css.backgroundBlendMode === "luminosity") ctx.globalCompositeOperation = "luminosity";
-    ctx.drawImage(backdrop,0,0,width,height);
+    const {width: outputWidth, height: outputHeight} = ctx.canvas;
+    const base = outputHeight / (1 + extra * .39);
+    const {naturalWidth: sw, naturalHeight: sh} = backdrop;
+    ctx.resetTransform();
+    if (!extra) ctx.drawImage(backdrop,0,0,outputWidth,outputHeight);
+    else {
+      let top = Math.round(base * .88);
+      ctx.drawImage(backdrop,0,0,sw,sh*.88,0,0,outputWidth,top);
+      for (let i = 1; i <= extra; i++) {
+        const bottom = Math.round(base * (.88 + i * .39));
+        ctx.drawImage(backdrop,0,sh*.49,sw,sh*.39,0,top,outputWidth,bottom-top);
+        top = bottom;
+      }
+      ctx.drawImage(backdrop,0,sh*.88,sw,sh*.12,0,top,outputWidth,outputHeight-top);
+    }
   }
   ctx.restore();
   for (const img of art) {
+    restOnShelf(img);
     const el = img.parentElement;
-    const size = width*parseFloat(el.style.width)/100;
-    const x = width*parseFloat(el.style.left)/100 - size/2;
-    const y = height*parseFloat(el.style.top)/100 - size/2;
-    const pad = parseFloat(getComputedStyle(el).paddingLeft);
-    ctx.save();
-    ctx.shadowColor = "#50223736";
-    ctx.shadowOffsetX = scale;
-    ctx.shadowOffsetY = (pad ? 5 : 4)*scale;
-    ctx.shadowBlur = (pad ? 10 : 6)*scale;
-    if (pad) {
-      round(ctx,x,y,size,.09);
-      ctx.fillStyle = "white";
-      ctx.fill();
-      ctx.shadowColor = "transparent";
-      round(ctx,x+pad,y+pad,size-pad*2,.07);
-      ctx.clip();
+    const ratio = v=>parseFloat(v)/100;
+    if(img.classList.contains("ambience")) {
+      ctx.drawImage(img,0,height*ratio(img.style.top),width,height*ratio(img.style.height));
+      continue;
     }
-    fill(ctx,img,x+pad,y+pad,size-pad*2,size-pad*2,!pad);
+    const size = width*ratio(el.style.width);
+    const x = width*ratio(el.style.left) + size*(ratio(img.style.left)-.5);
+    const y = height*ratio(el.style.top) + size*(ratio(img.style.top)-.5);
+    ctx.save();
+    if(img === el.firstElementChild) {
+      ctx.shadowColor = "#50223748";
+      ctx.shadowOffsetX = scale;
+      ctx.shadowOffsetY = 3*scale;
+      ctx.shadowBlur = 4*scale;
+    }
+    fill(ctx,img,x,y,size*ratio(img.style.width),size*ratio(img.style.height),true);
     ctx.restore();
   }
   return ctx.canvas;

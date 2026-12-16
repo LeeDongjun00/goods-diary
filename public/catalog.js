@@ -9,8 +9,18 @@ export const categories = [
   "지류",
   "아크릴",
   "패브릭",
+  "가챠",
   "기타",
 ];
+export const displaySizes = ["small", "medium", "large"];
+export const roomDecor = ["plain", "sunny", "night", "garden"];
+const propKinds = ["plant", "lamp", "clock", "books", "frame"];
+export function validProps(props) {
+  return Array.isArray(props) && props.length <= 24 && props.every((prop) =>
+    prop && Object.keys(prop).length === 3 && propKinds.includes(prop.kind) &&
+    Number.isFinite(prop.x) && prop.x >= 0 && prop.x <= 100 &&
+    Number.isInteger(prop.row) && prop.row >= 0 && prop.row <= 29);
+}
 export const accessLabels = {
   keep: "소장 중",
   sell: "구매 가능",
@@ -27,7 +37,10 @@ export const demoUser = {
   id: "studio",
   name: "오브제 스튜디오",
   roomName: "작은 수집방",
-  theme: "ribbon",
+  theme: "oak",
+  decor: "plain",
+  props: [],
+  shelfRows: 2,
   public: true,
 };
 const samples = [
@@ -48,6 +61,7 @@ export const demoItems = samples.map(
     photo: "/assets/" + asset + ".jpg",
     date: "2026-" + ["12-10", "12-04", "11-28", "11-19", "10-22", "10-04"][i],
     mode: "keep",
+    displaySize: "medium",
     note: "오브제 스튜디오의 예시 컬렉션입니다.",
     favorite: i === 0 || i === 2,
     placement:

@@ -1,4 +1,8 @@
 const paths = {
+  group: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-2a7 5 0 0 1 14 0v2M15 5a3.5 3.5 0 0 1 0 7m3 2q4 1 4 6"/>',
+  bolt: '<path d="M14 2 4 14h7l-1 8 10-13h-7Z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
+  pin: '<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',
   palette:
     '<path d="M12 3a9 9 0 1 0 0 18h1a2.4 2.4 0 0 0 2-3.8c-.8-1.2 0-2.7 1.4-2.7H18c2 0 3-1.8 3-3.5 0-4.3-4.2-8-9-8Z"/><g fill="currentColor" stroke="none"><circle cx="7" cy="12" r="1.35"/><circle cx="9" cy="8" r="1.35"/><circle cx="13.6" cy="7.5" r="1.35"/><circle cx="17" cy="10.4" r="1.35"/></g>',
   image:
