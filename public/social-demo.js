@@ -136,6 +136,42 @@ function seed(kind, me, now) {
   });
 }
 
+const photoTitles = [
+  "네즈코 뒤에 색지 한 장 깔아봤어요",
+  "드디어 104기 한 줄 완성",
+  "오메가몬 망토가 선반을 다 먹네요",
+  "뒷줄 피규어도 얼굴 보이게 세우는 법",
+];
+
+function addNews(posts, now) {
+  const stories = [
+    [duel, "포카 바인더 세로로 꽂아 두시는 분?",
+      "이번에 9칸짜리로 갈아탔는데 세워 두니까 맨 뒤 속지가 자꾸 휘어요. 다들 눕혀 두시나요? 책장에 자리가 딱 한 칸 남아서 고민 중이에요.",
+      [[shop, "저는 맨 뒤에 두꺼운 보강판 하나 넣었어요. 속지 덜 찼을 때 특히 괜찮더라고요."],
+       [duel, "아 보강판! 집에 남는 게 있는데 오늘 해볼게요."]]],
+    [shop, "성수 팝업 줄 서기 전에 보세요",
+      "입구가 두 군데예요. 굿즈만 살 거면 카페 쪽 말고 골목 안쪽으로 가시면 돼요. 전 카페 줄에서 15분 기다리다 옮겼습니다 ㅠㅠ",
+      [[flower, "주말에 가려고 저장해 뒀어요. 감사합니다!"]]],
+    [tai, "다들 피규어 박스 어디까지 보관하세요?",
+      "본체보다 빈 박스가 자리를 더 많이 차지하기 시작했어요. 이사할 때 한 번 살렸다고 못 버리는 중인데 이번 주엔 진짜 정리해야겠어요.",
+      [[wall, "저는 교체 파츠 많은 것만 남겼어요. 작은 부품은 지퍼백에 이름 적어 두고요."]]],
+  ];
+  for (const post of posts) {
+    const index = /^feed-demo-([0-3])$/.exec(post.id)?.[1];
+    if (index !== undefined && !post.title) post.title = photoTitles[index];
+  }
+  stories.forEach(([author,title,body,replies],i)=>{
+    const id="feed-text-"+i;
+    if(posts.some(p=>p.id===id))return;
+    const created=now-(i*34+10)*minute;
+    const post=createPost(author,{kind:"feed",title,body},created,id);
+    replies.forEach(([writer,message],j)=>changePost(post,writer,
+      {action:"comment",message},created+(j+1)*3*minute));
+    posts.push(post);
+  });
+  posts.sort((a,b)=>b.created-a.created);
+}
+
 const figures = new Map(neighbors.flatMap(({ items }) => items.map(item => [item.photoKey, item])));
 const assets = new Set(["cabinet", "card", "bunny", "pin"]);
 
@@ -155,14 +191,20 @@ export function socialDemo(transaction, profile, path, method, data) {
   return transaction("settings", "readwrite", (store, finish, tx, abort) => {
     const key = "social-v1-" + kind;
     const current = store.get("profile");
+    const news = kind === "feed" ? store.get("news-examples-v1") : null;
     const read = store.get(key);
     read.onsuccess = () => {
       try {
         const me = { id: profile.id, name: current.result?.name || profile.name };
         const now = Date.now();
         const posts = read.result ?? seed(kind, me, now);
+        const upgrade = news && !news.result;
+        if (upgrade) {
+          if (profile.id === "sample-device" || !read.result) addNews(posts, now);
+          store.put(true, "news-examples-v1");
+        }
         if (method === "GET") {
-          if (!read.result) store.put(posts, key);
+          if (!read.result || upgrade) store.put(posts, key);
           return finish({ now, posts: posts.map(post => preview(post, me, now)) });
         }
         let id = target;

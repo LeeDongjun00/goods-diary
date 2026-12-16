@@ -1,6 +1,7 @@
 import { categoryName } from "./categories.js";
+import { sampleSent } from "./sent-demo.js";
 import { socialDemo } from "./social-demo.js";
-import { demoItems, categories, displaySizes, roomDecor, validProps } from "./catalog.js";
+import { backdrops, demoItems, categories, displaySizes, roomDecor, validProps } from "./catalog.js";
 import {
   createBoard,
   updateBoard,
@@ -293,10 +294,15 @@ const withSize = (item) => ({ displaySize: "medium", ...item });
 export async function deviceApi(path, method, data) {
   if (path === "social" || path.startsWith("social/"))
     return socialDemo(transaction, initialProfile, path, method, data);
-  if (
-    sample &&
-    (path === "requests" || path === "boards" || path.startsWith("boards/"))
-  )
+  if (sample && path === "requests" && method === "GET") {
+    const [received, sent] = await Promise.all([
+      sampleBoards(path, method, data), sampleSent(transaction),
+    ]);
+    return [...received, ...sent];
+  }
+  if (sample && path.startsWith("requests/") && method === "PATCH")
+    return sampleSent(transaction, path.slice(9), data.status);
+  if (sample && (path === "boards" || path.startsWith("boards/")))
     return sampleBoards(path, method, data);
   if (path === "categories") {
     const removing = method === "DELETE";
@@ -350,6 +356,7 @@ export async function deviceApi(path, method, data) {
     return { user };
   }
   if (path === "profile") {
+    if (!Object.hasOwn(backdrops, data.theme)) throw new Error("사용할 수 없는 선반이에요.");
     const profile = {
       ...initialProfile,
       name: data.name.trim(),
