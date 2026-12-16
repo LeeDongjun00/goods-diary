@@ -507,6 +507,10 @@ test("이전 스키마의 중복 닉네임 로그인·기존 공개 굿즈 보�
     const user = await call("login", "", "POST", credentials("원래 이름", id));
     assert.equal(user.status, 200);
     assert.equal(user.data.verificationRequired, false);
+    assert.equal(user.data.shelfRows, 2);
+    assert.equal(user.data.theme, "ribbon");
+    assert.equal(user.data.decor, "plain");
+    assert.deepEqual(user.data.props, []);
     assert.equal(user.data.emailVerified, false);
     assert.equal((await call("profile", user.cookie, "PATCH", profile("원래 이름"))).status, 200);
     assert.equal((await call("goods", user.cookie, "POST", goodsData)).status, 200);
@@ -514,5 +518,94 @@ test("이전 스키마의 중복 닉네임 로그인·기존 공개 굿즈 보�
   const items = (await call("rooms/old1")).data.items;
   assert.equal(items.length, 1);
   assert.equal(items[0].name, "토끼");
+  assert.equal(items[0].displaySize, "medium");
+  const newer = await call("register", "", "POST", credentials("새 이름", "fresh"));
+  assert.equal(newer.data.theme, "oak");
   assert.equal((await call("register", "", "POST", credentials("원래 이름", "new"))).status, 409);
+});
+
+test("선반 단수는 배치와 함께 저장하고, 누락 시 유지하며 실패 시 함께 되돌린다", async (t) => {
+  const { call, start, stop } = await fixture(t);
+  const owner = await call("register", "", "POST", credentials("겨울", "winter"));
+  const other = await call("register", "", "POST", credentials("여름", "summer"));
+  const { cookie } = owner;
+  const save = (data) => call("layout", cookie, "PUT", data);
+  const rows = async (who) => (await call("me", who.cookie)).data.user.shelfRows;
+  const { id } = (await call("goods", cookie, "POST", { ...goodsData, visible: true })).data;
+  const placement = { x: 25, y: 95, size: 18 };
+  assert.equal(owner.data.shelfRows, 2);
+  for (const shelfRows of [1, 31, 2.5, "5", null, true])
+    assert.equal((await save({ shelfRows, placements: [] })).status, 400);
+  assert.equal((await save({ shelfRows: 30, placements: [{ id, placement }] })).status, 200);
+  assert.equal(await rows(other), 2);
+  assert.equal((await save({
+    shelfRows: 4, placements: [{ id, placement: null }, { id: "missing", placement: null }],
+  })).status, 409);
+  assert.equal(await rows(owner), 30);
+  assert.deepEqual((await call("goods", cookie)).data[0].placement, placement);
+  assert.equal((await save({ placements: [{ id, placement }] })).status, 200);
+  assert.equal((await call("profile", cookie, "PATCH", profile("겨울"))).data.shelfRows, 30);
+  await stop();
+  await start();
+  assert.equal((await call("rooms")).data[0].shelfRows, 30);
+  assert.equal((await call("rooms/" + owner.data.id)).data.user.shelfRows, 30);
+  assert.equal((await save({ shelfRows: 2, placements: [] })).status, 200);
+  assert.equal(await rows(owner), 2);
+});
+
+test("신규 계정의 오크 선반, 소품과 장식의 저장 및 공개 미리보기", async (t) => {
+  const { call, start, stop, db } = await fixture(t);
+  const { cookie, data } = await call("register", "", "POST", credentials("초록", "oak"));
+  assert.equal(data.theme, "oak");
+  assert.equal(data.decor, "plain");
+  assert.deepEqual(data.props, []);
+  const goods = { ...goodsData, visible: true, category: "가챠" };
+  const { id } = (await call("goods", cookie, "POST", goods)).data;
+  const edit = (v) => call("goods/" + id, cookie, "PUT", { ...goods, ...v });
+  const ownItems = async () => (await call("ledger", cookie)).data.items;
+  assert.equal((await ownItems())[0].displaySize, "medium");
+  for (const displaySize of ["tiny", "", null, 5])
+    assert.equal((await edit({ displaySize })).status, 400);
+  for (const displaySize of ["small", "medium", "large"])
+    assert.equal((await edit({ displaySize })).status, 200);
+  await edit({});
+  assert.equal((await ownItems())[0].displaySize, "large");
+  const save = (v) => call("layout", cookie, "PUT", { placements: [], ...v });
+  const props = Array.from({ length: 24 }, (_, i) => ({
+    kind: ["plant","lamp","clock","books","frame"][i % 5],
+    x: i ? 100 : 0, row: i ? 29 : 0,
+  }));
+  for (const invalid of [null, {}, [...props, props[0]], [null],
+    ...[{ kind: "other" }, { x: -1 }, { x: 101 }, { x: "1" }, { row: -1 },
+      { row: 30 }, { row: 1.1 }, { extra: "note" }].map((v) => [{ ...props[0], ...v }])])
+    assert.equal((await save({ props: invalid })).status, 400);
+  for (const decor of ["unknown", null, 1])
+    assert.equal((await save({ decor })).status, 400);
+  for (const decor of ["sunny", "night", "garden"])
+    assert.equal((await save({ decor, props })).status, 200);
+  const placements = (size) => [{ id, placement: { x: 50, y: 88, size } }];
+  for (const size of [5, 35])
+    assert.equal((await save({ placements: placements(size) })).status, 200);
+  for (const size of [4.99, 35.01])
+    assert.equal((await save({ placements: placements(size), decor: "plain", props: [] })).status, 400);
+  const owner = (await call("profile", cookie, "PATCH", profile("초록"))).data;
+  assert.deepEqual(owner.props, props);
+  assert.equal(owner.decor, "garden");
+  db.prepare("INSERT INTO custom_categories VALUES (?,?)").run(data.id, "가챠");
+  await stop();
+  await start();
+  assert.deepEqual((await call("categories", cookie)).data, []);
+  const room = (await call("rooms/" + data.id)).data;
+  const card = (await call("rooms")).data[0];
+  for (const user of [room.user, card, (await call("me", cookie)).data.user]) {
+    assert.deepEqual(user.props, props);
+    assert.equal(user.decor, "garden");
+  }
+  for (const item of [room.items[0], card.pieces[0]]) {
+    assert.equal(item.category, "가챠");
+    assert.equal(item.displaySize, "large");
+    assert.equal(item.placement.size, 35);
+  }
+  await save({ decor: "plain", props: [] });
+  assert.deepEqual((await call("me", cookie)).data.user.props, []);
 });

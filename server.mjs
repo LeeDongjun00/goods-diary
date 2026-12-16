@@ -1,4 +1,5 @@
 import http from "node:http";
+import { socialApi } from "./social-api.mjs";
 import { DatabaseSync } from "node:sqlite";
 import {
   randomInt,
@@ -12,7 +13,7 @@ import { promisify } from "node:util";
 import { mkdirSync, createReadStream, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { categories, accessLabels, backdrops } from "./public/catalog.js";
+import { categories, accessLabels, backdrops, displaySizes, roomDecor, validProps } from "./public/catalog.js";
 import {
   createBoard,
   updateBoard,
@@ -30,7 +31,7 @@ const folder =
 mkdirSync(folder, { recursive: true });
 const db = new DatabaseSync(path.join(folder, "goods.sqlite"));
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
-CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,name TEXT,roomName TEXT,theme TEXT DEFAULT 'ribbon',public INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,name TEXT,roomName TEXT,theme TEXT DEFAULT 'oak',public INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,owner TEXT REFERENCES users,expires INTEGER);
 CREATE TABLE IF NOT EXISTS goods(id TEXT PRIMARY KEY,owner TEXT REFERENCES users,name TEXT,category TEXT,series TEXT,price INTEGER,date TEXT,mode TEXT,note TEXT,favorite INTEGER,photo BLOB,placement TEXT);
 CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES users,kind TEXT NOT NULL,name TEXT NOT NULL,category TEXT NOT NULL,series TEXT NOT NULL,price INTEGER NOT NULL,date TEXT NOT NULL,note TEXT NOT NULL);
@@ -49,10 +50,16 @@ transaction(() => {
   )`);
   for (const [table,col,initial] of [
     ["goods","visible",1], ["users","email_verified",0], ["users","needs_check",0],
+    ["users", "shelfRows", 2],
+    ["users", "props", "'[]'"],
+    ["users", "decor", "'plain'"],
+    ["goods", "displaySize", "'medium'"],
   ]) {
+    const type = typeof initial === "number" ? "INTEGER" : "TEXT";
     if (!all("PRAGMA table_info(" + table + ")").some((field) => field.name === col))
-      db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} INTEGER NOT NULL DEFAULT ${initial}`);
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type} NOT NULL DEFAULT ${initial}`);
   }
+  run("DELETE FROM custom_categories WHERE name=?", "가챠");
   if (required)
     db.exec("UPDATE users SET needs_check=1,public=0 WHERE needs_check=2 AND email_verified=0");
 });
@@ -74,6 +81,9 @@ const safeUser = (u) => ({
   name: u.name,
   roomName: u.roomName,
   theme: u.theme,
+  shelfRows: u.shelfRows,
+  decor: u.decor,
+  props: JSON.parse(u.props),
   public: !!u.public,
 });
 const privateUser = (u) => ({
@@ -110,12 +120,12 @@ function validatedDate(b) {
 }
 function items(owner, personal) {
   return all(
-    "SELECT g.id,g.visible,g.name,g.category,g.series,g.price,g.date,g.mode,g.note,g.favorite,g.placement,substr(g.photo,1,4)=x'52494646' AS cutout,b.board AS boardId,b.drawn FROM goods g LEFT JOIN board_goods b ON b.item=g.id WHERE g.owner=? AND (g.visible=1 OR ?=1) ORDER BY g.date DESC,g.rowid DESC",
+    "SELECT g.id,g.visible,g.displaySize,g.name,g.category,g.series,g.price,g.date,g.mode,g.note,g.favorite,g.placement,substr(g.photo,1,4)=x'52494646' AS cutout,b.board AS boardId,b.drawn FROM goods g LEFT JOIN board_goods b ON b.item=g.id WHERE g.owner=? AND (g.visible=1 OR ?=1) ORDER BY g.date DESC,g.rowid DESC",
     owner, +personal,
   ).map((g) => {
-    const { id, name, category, series, mode } = g;
+    const { id, name, category, series, mode, displaySize } = g;
     return {
-      ...(personal ? { ...g, visible: !!g.visible } : { id, name, category, series, mode }),
+      ...(personal ? { ...g, visible: !!g.visible } : { id, name, category, series, mode, displaySize }),
       ...(g.boardId
         ? { boardId: g.boardId, drawn: !!g.drawn, mode: "keep" }
         : {}),
@@ -209,7 +219,7 @@ function placement(p) {
   if (
     !p ||
     ![p.x, p.y, p.size].every(Number.isFinite) ||
-    p.size < 10 ||
+    p.size < 5 ||
     p.size > 35 ||
     p.x < p.size / 2 ||
     p.x > 100 - p.size / 2 ||
@@ -252,6 +262,7 @@ function visibleBoards(user) {
 function locked(id) {
   return one("SELECT drawn FROM board_goods WHERE item=?", id);
 }
+const social = socialApi({ db, transaction, current, privateUser, body, fail });
 async function api(req, res, url) {
   const p = url.pathname,
     m = req.method,
@@ -266,6 +277,7 @@ async function api(req, res, url) {
     if (origin.host !== req.headers.host)
       fail(403, "요청 주소를 확인해 주세요.");
   }
+  if (p === "/api/social" || p.startsWith("/api/social/")) return social(req, res, p);
   if (p === "/api/me" && m === "GET") return { user: u ? privateUser(u) : null };
   if (["/api/register", "/api/login"].includes(p) && m === "POST") {
     limit(req.socket.remoteAddress);
@@ -289,7 +301,7 @@ async function api(req, res, url) {
         fail(400, "이메일 주소를 하나만 입력해 주세요.");
       const name = nickname(b.name);
       run(
-        "INSERT INTO users(id,email,password,name,roomName,needs_check) VALUES(?,?,?,?,?,?)",
+        "INSERT INTO users(id,email,password,name,roomName,needs_check,theme) VALUES(?,?,?,?,?,?,'oak')",
         id,
         email,
         salt + ":" + hash.toString("hex"),
@@ -313,8 +325,8 @@ async function api(req, res, url) {
   }
   if (p === "/api/rooms" && m === "GET")
     return all(
-      `SELECT u.id,u.name,u.roomName,u.theme,u.public,COUNT(g.id) AS count,
-          json_group_array(json_object('id',g.id,'placement',json(g.placement),'cutout',substr(g.photo,1,4)=x'52494646'))
+      `SELECT u.id,u.name,u.roomName,u.theme,u.public,u.shelfRows,u.decor,u.props,COUNT(g.id) AS count,
+          json_group_array(json_object('id',g.id,'category',g.category,'displaySize',g.displaySize,'placement',json(g.placement),'cutout',substr(g.photo,1,4)=x'52494646'))
             FILTER (WHERE g.placement IS NOT NULL) AS pieces
         FROM users u LEFT JOIN goods g ON g.owner=u.id AND g.visible=1
         WHERE u.public=1 GROUP BY u.id ORDER BY u.rowid DESC`,
@@ -520,7 +532,20 @@ async function api(req, res, url) {
   if (p === "/api/layout" && m === "PUT") {
     const b = await body(req);
     if (!Array.isArray(b.placements)) fail(400, "배치 목록을 확인해 주세요.");
+    const { shelfRows, decor, props } = b;
+    if (props !== undefined && !validProps(props))
+      fail(400, "소품 종류와 위치를 확인해 주세요. 최대 24개까지 배치할 수 있습니다.");
+    if (decor !== undefined) choice(decor, roomDecor);
+    if (shelfRows !== undefined &&
+        (!Number.isInteger(shelfRows) || shelfRows < 2 || shelfRows > 30))
+      fail(400, "선반은 2~30단 사이의 정수로 지정해 주세요.");
     transaction(() => {
+      if (props !== undefined)
+        run("UPDATE users SET props=? WHERE id=?", JSON.stringify(props), u.id);
+      if (decor !== undefined)
+        run("UPDATE users SET decor=? WHERE id=?", decor, u.id);
+      if (shelfRows !== undefined)
+        run("UPDATE users SET shelfRows=? WHERE id=?", shelfRows, u.id);
       for (const it of b.placements) {
         if (
           !it ||
@@ -542,7 +567,7 @@ async function api(req, res, url) {
     (id && ["PUT", "DELETE", "PATCH"].includes(m))
   ) {
     const b = m === "DELETE" ? null : await body(req);
-    const previous = id && one("SELECT visible FROM goods WHERE id=? AND owner=?", id, u.id);
+    const previous = id && one("SELECT visible,displaySize FROM goods WHERE id=? AND owner=?", id, u.id);
     if (id && !previous)
       fail(404, "굿즈를 찾을 수 없습니다.");
     if (m === "DELETE") {
@@ -563,6 +588,7 @@ async function api(req, res, url) {
       fail(400, "굿즈 공개 여부를 확인해 주세요.");
     const vals = [
       visible ? 1 : 0,
+      b.displaySize === undefined ? previous?.displaySize ?? "medium" : choice(b.displaySize, displaySizes),
       str(b.name, 80, true),
       choice(b.category, [...categories, ...custom(u.id)]),
       str(b.series, 80),
@@ -575,7 +601,7 @@ async function api(req, res, url) {
     const key = id || purchaseId || randomUUID();
     if (id) {
       run(
-        "UPDATE goods SET visible=?,name=?,category=?,series=?,price=?,date=?,mode=?,note=?,photo=COALESCE(?,photo) WHERE id=?",
+        "UPDATE goods SET visible=?,displaySize=?,name=?,category=?,series=?,price=?,date=?,mode=?,note=?,photo=COALESCE(?,photo) WHERE id=?",
         ...vals,
         b.photo ? photo(b.photo) : null,
         id,
@@ -594,7 +620,7 @@ async function api(req, res, url) {
         )
           fail(409, "이미 처리했거나 구매 내역을 찾을 수 없어요.");
         run(
-          "INSERT INTO goods(visible,name,category,series,price,date,mode,note,photo,id,owner,favorite) VALUES(?,?,?,?,?,?,?,?,?,?,?,0)",
+          "INSERT INTO goods(visible,displaySize,name,category,series,price,date,mode,note,photo,id,owner,favorite) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0)",
           ...vals,
           photo(b.photo),
           key,

@@ -1,5 +1,8 @@
+import { gradeAt } from "./lottery.js";
+import { community } from "./community.js";
 import { prepareCutout, readPhoto, setPhotoMode } from "./photo.js";
-import { neighbors } from "./neighbors.js";
+import { moods, props, sizes, variable, shelfHeight, rowAt, anchored, snap, vacant, layers, lighting, swing, restOnShelf, trackMotion } from "./shelf.js";
+import { neighbors, loadFandom } from "./neighbors.js";
 import { viewRoom } from "./studio.js";
 import { categoryName } from "./categories.js";
 import { categories as builtIn, accessLabels, demoUser, demoItems } from "./catalog.js";
@@ -113,7 +116,7 @@ async function personal() {
     api("requests"),
     api("categories"),
   ]);
-  categories = [...builtIn, ...custom];
+  categories = [...new Set([...builtIn, ...custom])];
   s.items = ledger.items;
   s.entries = ledger.entries;
   s.requests = requests;
@@ -140,26 +143,40 @@ function go(page) {
   if (location.hash.slice(1) === page) route();
   else location.hash = page;
 }
+const social = community({
+  api, esc, btn, icon:I, modal, close, toast, authNeeded, verificationDialog,
+  render, onDevice, onlineHome, user:()=>s.user, current:()=>s.page,
+});
 async function route() {
   const seq = ++sequence;
   const [page, id] = location.hash.slice(1).split("/");
   s.boardId = page === "boards" ? id || "" : "";
   s.page =
-    page === "boards"
-      ? "boards"
+    ["groups","trade","boards"].includes(page)
+      ? page
       : page === "visit" && id
         ? "visit"
         : navs.some((n) => n[0] === page)
           ? page
           : "home";
+  s.draftProps = structuredClone(s.user?.props || []);
+  s.draftDecor = s.user?.decor || "plain";
+  s.lastShelf = false;
+  s.draftRows = s.user?.shelfRows ?? 2;
   s.draft =
-    s.page === "room" && id === "edit" && s.user && s.items.length
+    s.page === "room" && id === "edit" && s.user
       ? structuredClone(s.items)
       : null;
   if (s.draft) history.replaceState(null, "", "#room");
   s.selected = null;
   if ($("#dialog").open) close();
   try {
+    if (social.active()) {
+      const kind = social.kindFor(page,id);
+      const data = await api("social/"+kind);
+      if(seq!==sequence) return;
+      social.set(kind,data);
+    }
     if (s.page === "boards" && (!onDevice || sampling())) {
       const boards = await api("boards");
       if (seq !== sequence) return;
@@ -202,7 +219,7 @@ async function route() {
   }
 }
 const label = () =>
-  s.page === "boards"
+  social.active() ? social.label() : s.page === "boards"
     ? "도전 뽑기"
     : navs.find((n) => n[0] === s.page)?.[2] || "공개 전시룸";
 
@@ -227,7 +244,7 @@ function paletteDialog() {
   );
 }
 function chrome() {
-  const active = ["visit", "boards"].includes(s.page) ? "explore" : s.page;
+  const active = ["visit", "boards","groups","trade"].includes(s.page) ? "explore" : s.page;
   const links = navs
     .map(
       ([p, i, n]) =>
@@ -298,10 +315,18 @@ function home() {
     : s.user
       ? ""
       : '<span class="sample-tag">예시 컬렉션</span>';
-  const favRail =
-    favorites.length && s.user
-      ? `<section class="picks" aria-label="최애 바로가기"><button data-act="filter" data-val="즐겨찾기" class="pick-title">${I("heart", 17)} 최애 픽 ${I("right", 13)}</button><div>${favorites.map((g) => `<button data-act="detail" data-id="${g.id}" aria-label="${esc(g.name)}"><img src="${g.photo}" alt="" loading="lazy"><span>${esc(g.name)}</span></button>`).join("")}</div></section>`
-      : "";
+  const xp = sampling() ? 68 : 0;
+  const favRail = s.user
+    ? `<section class="collector-card" aria-label="내 프로필과 최애 픽">
+      <button class="collector-info" data-act="profile" aria-label="${esc(s.user.name)} 프로필">
+        <img src="/assets/headphone-cat.png" alt="">
+        <strong>${esc(s.user.name)}</strong>
+        <span><b>Lv.${sampling() ? 7 : 1}</b> ${xp} / 100 XP</span>
+        <progress aria-label="경험치" value="${xp}" max="100"></progress>
+      </button>
+      <section class="picks" aria-label="최애 바로가기"><button data-act="filter" data-val="즐겨찾기" class="pick-title">${I("heart", 17)} 최애 픽 ${I("right", 13)}</button><div>${favorites.length ? favorites.map((g) => `<button data-act="detail" data-id="${g.id}" aria-label="${esc(g.name)}"><img src="${g.photo}" alt="" loading="lazy"><span>${esc(g.name)}</span></button>`).join("") : "<small>하트를 눌러 최애를 담아 보세요</small>"}</div></section>
+    </section>`
+    : "";
   return `<section class="hero">
    <div class="wall"></div><div class="hero-copy">
      <h1>${esc(s.user?.roomName || "나의 작은 수집방")}</h1>
@@ -375,7 +400,7 @@ function results() {
         ? "표시할 최애가 없어요"
         : "찾으시는 굿즈가 없어요",
       s.filter === "즐겨찾기"
-        ? "굿즈에 하트를 누르면 홈에 최애 픽이 생겨요."
+        ? "굿즈에 하트를 누르면 홈의 최애 픽에 추가돼요."
         : "검색어나 분류를 바꿔 보세요.",
       btn("전체 굿즈 보기", "reset"),
     );
@@ -394,7 +419,7 @@ function results() {
 const defaults = {
   home: { theme: "banner-08" },
   page: { theme: "plain", opacity: 25 },
-  room: { theme: "ribbon" },
+  room: { theme: "oak" },
 };
 const themes = {
   home: [
@@ -420,8 +445,8 @@ const themes = {
     ["sky", "소다 체크"],
   ],
   room: [
-    ["ribbon", "딸기 리본"],
     ["oak", "오크 선반"],
+    ["ribbon", "딸기 리본"],
     ["sage", "세이지"],
     ["clay", "피치"],
   ],
@@ -483,6 +508,9 @@ function paintWall(el, value) {
     el.append(image);
   }
 }
+document.addEventListener("load",e=>{
+  if(e.target.matches?.(".mounted .standing")) restOnShelf(e.target);
+},true);
 function decorate() {
   paintWall($("#page-wall"), choiceFor("page"));
   if (s.page === "home") {
@@ -499,6 +527,8 @@ function decorate() {
   if (s.page === "room") {
     paintWall($("#stage .wall"), choiceFor("room"));
   }
+  extendWalls();
+  trackMotion(!!$("#stage .hanging"));
 }
 function wallChoices(target) {
   const presets = themes[target].map(([key, name]) => {
@@ -654,9 +684,63 @@ document.addEventListener("input", (e) => {
   img.style.transform = `scale(${draft.zoom / 100})`;
   img.style.opacity = draft.opacity / 100;
 });
-function art(g) {
-  const p = g.placement;
-  return `<button class="art ${s.selected === g.id ? "chosen" : ""}" data-act="${s.draft ? "select-art" : "detail"}" data-id="${g.id}" aria-label="${esc(g.name)}" style="left:${p.x}%;top:${p.y}%;width:${p.size}%"><img src="${g.photo}" alt="" draggable="false"></button>`;
+
+const currentRows = () => s.draft ? s.draftRows : (s.user?.shelfRows ?? 2);
+function stageSize(rows = 2) {
+  return `data-rows="${rows}" style="aspect-ratio:160 / ${shelfHeight(rows)}"`;
+}
+function extendWalls() {
+  for (const stage of document.querySelectorAll(".stage[data-rows]")) {
+    const rows = Number(stage.dataset.rows);
+    const wall = stage.querySelector(".wall");
+    if (rows <= 2 || !wall || wall.classList.contains("photo")) continue;
+    const height = shelfHeight(rows);
+    wall.style.bottom = "auto";
+    wall.style.height = 10000 / height + "%";
+    for (let i = 2; i < rows; i++) {
+      const section = document.createElement("div");
+      section.className = "shelf-section";
+      section.style.top = (88 + (i - 2) * 39) * 100 / height + "%";
+      const slice = document.createElement("div");
+      slice.className = wall.className;
+      slice.style.top = -4900 / (height - 88 - (i - 2) * 39) + "%";
+      slice.style.height = 10000 / (height - 88 - (i - 2) * 39) + "%";
+      section.append(slice);
+      stage.append(section);
+    }
+  }
+}
+function piece(g, rows, preview=false) {
+  const p = g.kind ? anchored(g,rows,g.x,g.row) : snap(g,rows);
+  const editing = !preview && s.draft;
+  const tag = preview || (g.kind && !editing) ? "span" : "button";
+  const src = g.photo || "/api/photos/" + g.id + (g.cutout ? "?cutout" : "");
+  const chosen = editing && s.selected === g.id;
+  const hanging = g.category === "키링";
+  const act = editing ? "select-art" : hanging && !preview ? "swing" : "detail";
+  const control = tag === "span" ? "" : `data-act="${act}" data-id="${esc(g.id)}" aria-label="${esc(g.name)}${act==="swing"?" 흔들기":""}"`;
+  return `<${tag} class="art mounted${chosen?" chosen":""}${hanging?" hanging":""}${g.kind?" prop":""}" ${control} style="left:${p.x}%;top:${p.y}%;width:${p.size}%">${layers(g,src)}</${tag}>`;
+}
+function furnishings(user,rows,preview) {
+  const edit = !preview && s.draft;
+  const list = edit ? s.draftProps : user.props || [];
+  return lighting(edit ? s.draftDecor : user.decor,rows) + list.map((g,i)=>
+    piece({...g,id:"prop:"+i,name:props[g.kind]},rows,preview)).join("");
+}
+function selectedPiece(id) {
+  if (!id) return null;
+  return id.startsWith("prop:") ? s.draftProps[Number(id.slice(5))] : s.draft.find(g=>g.id===id);
+}
+function tools() {
+  const picked = selectedPiece(s.selected);
+  const title = picked ? esc(picked.name || props[picked.kind]) : "끌어서 선반 사이로 옮겨 보세요";
+  const buttons = (list,act)=>Object.entries(list).map(([key,label])=>
+    btn(label,act,"chip","",`data-val="${key}"`+(act==="mood" ? ` aria-pressed="${s.draftDecor===key}"`:""))).join("");
+  return `<div class="shelf-tools">
+  <div><b>분위기</b>${buttons(moods,"mood")}</div>
+  <div><b>소품</b>${buttons(props,"add-prop")}</div>
+  <div><b>선반 ${currentRows()}줄</b>${btn("선반 추가","add-shelf","btn small","plus")}${btn("편집 취소","cancel-layout","text-btn")}</div>
+  <div><span>${title}</span>${picked ? btn(picked.kind?"소품 빼기":"전시 해제","remove-art","btn small"):""}</div></div>`;
 }
 function room() {
   const visit = s.page === "visit",
@@ -667,14 +751,13 @@ function room() {
     ? btn("전시룸 목록", "explore", "btn", "globe")
     : s.draft
       ? btn("배치 저장", "save-layout", "btn primary", "check")
-      : btn("배치 편집", "edit-room", "btn primary", "edit");
-  const controls = s.draft
-    ? `<div class="editor-tools"><span>${s.selected ? "선택한 굿즈 크기" : "굿즈를 선택하고 끌어 배치하세요."}</span>${s.selected ? `<input type="range" aria-label="굿즈 크기" id="art-size" min="10" max="35" value="${s.draft.find((g) => g.id === s.selected).placement.size}">${btn("전시 해제", "remove-art", "btn small")}` : ""}${btn("편집 취소", "cancel-layout", "text-btn")}</div>`
-    : "";
+      : btn("방 꾸미기", "edit-room", "btn primary", "edit");
+  const controls = s.draft ? tools() : "";
+  const rows = visit ? u.shelfRows ?? 2 : currentRows();
   return `<section class="display-wrap"><div class="display-bar">
     <div class="room-meta"><strong>${esc(u.roomName)}</strong><span>${I(u.public ? "globe" : "lock", 14)} ${visit ? esc(u.name) : u.public ? "공개" : "비공개"} · 전시 ${shown.length}개</span></div>
-    <div class="room-actions">${visit ? action : (s.draft ? btn("자동 정렬", "arrange", "btn small", "grid") : btn("확대·저장", "view-room", "btn small")) + action}</div>
-    </div><div class="stage ${u.theme} ${s.draft ? "editing" : ""}" id="stage">${visit ? "" : '<div class="wall"></div>'}${shown.map(art).join("")}${shown.length ? "" : visit ? '<span class="stage-empty">아직 전시한 굿즈가 없어요.</span>' : s.draft ? '<span class="stage-empty">아래에서 굿즈를 골라 주세요.</span>' : items.length ? btn("첫 굿즈 배치하기", "edit-room", "btn stage-empty", "plus") : btn("전시할 굿즈 등록", "add", "btn stage-empty", "plus")}</div>${controls}</section>
+    <div class="room-actions">${visit ? action : (s.draft ? btn("자동 정렬", "arrange", "btn small", "grid") : btn("감상·저장", "view-room", "btn small")) + action}</div>
+    </div><div class="stage ${u.theme} ${s.draft ? "editing" : ""}" id="stage" ${stageSize(visit ? u.shelfRows : currentRows())}><div class="wall ${u.theme}"></div>${furnishings(u,rows,false)}${shown.map(g=>piece(g,rows)).join("")}${shown.length || s.draft || u.props?.length ? "" : visit ? '<span class="stage-empty">아직 전시한 굿즈가 없어요.</span>' : s.draft ? '<span class="stage-empty">아래에서 굿즈를 골라 주세요.</span>' : items.length ? btn("첫 굿즈 배치하기", "edit-room", "btn stage-empty", "plus") : btn("전시할 굿즈 등록", "add", "btn stage-empty", "plus")}</div>${controls}</section>
  <div class="section-head"><h2>${s.draft ? "배치할 굿즈" : "소장 굿즈"} <b>${items.length}</b></h2>${!visit && !s.draft ? btn("전시룸 설정", "profile", "btn small", "settings") : ""}${u.public && !u.local && !s.draft ? btn("링크 복사", "share", "btn small", "share", `data-id="${u.id}"`) : ""}</div>
  <div class="tray">${items.map((g) => `<button data-act="${s.draft ? "place" : "detail"}" data-id="${g.id}" class="tray-card"><img src="${g.photo}" alt=""><span><b>${esc(g.name)}</b><small>${s.draft ? (g.placement ? "전시 중" : "배치하기") : tradeLabel(g)}</small></span></button>`).join("")}</div>${items.length ? "" : empty("box", "아직 등록된 굿즈가 없어요", visit ? "컬렉터가 굿즈를 추가하면 여기에 표시돼요." : "컬렉션에 굿즈를 먼저 등록해 주세요.", visit ? "" : btn("굿즈 등록", "add") + (onDevice && !sampling() ? btn("샘플로 꾸미기", "switch-storage", "text-btn", "spark", 'data-val="room"') : ""))}`;
 }
@@ -950,18 +1033,14 @@ function connectPanel(page) {
     <a class="btn green" href="${onlineHome}#${page}">서버 연결하기 ${I("arrow", 16)}</a></div>`;
 }
 function marketTabs() {
-  return `<div class="market-tabs"><a href="#explore" ${s.page === "explore" ? 'aria-current="page"' : ""}>${I("room", 17)} 전시룸</a><a href="#boards" ${s.page === "boards" ? 'aria-current="page"' : ""}>${I("ticket", 18)} 도전 뽑기</a></div>`;
+  const links = [["explore","전시룸","room"],["boards","도전 뽑기","ticket"],["groups","모임","group"],["trade","트레이드","arrows"]];
+  return `<nav class="market-tabs" aria-label="소통 메뉴">${links.map(([key,name,icon])=>`<a href="#${key}" ${s.page===key?'aria-current="page"':""}>${I(icon,17)}${name}</a>`).join("")}</nav>`;
 }
 function roomCover(user, items, own = false) {
-  return `<div class="stage room-preview ${user.theme}" aria-hidden="true">
-    ${own ? '<div class="wall"></div>' : ""}
-    ${items
-      .filter((g) => g.placement)
-      .map(
-        ({ id, placement: p, photo, cutout }) =>
-          `<span class="art" style="left:${p.x}%;top:${p.y}%;width:${p.size}%"><img loading="lazy" src="${photo || "/api/photos/" + id + (cutout ? "?cutout" : "")}" alt=""></span>`,
-      )
-      .join("")}
+  return `<div class="stage room-preview ${user.theme}" aria-hidden="true" ${stageSize(user.shelfRows)}>
+    <div class="wall ${user.theme}"></div>
+    ${furnishings(user,user.shelfRows ?? 2,true)}
+    ${items.filter(g=>g.placement).map(g=>piece(g,user.shelfRows ?? 2,true)).join("")}
   </div>`;
 }
 function explore() {
@@ -1059,6 +1138,8 @@ function render() {
     requests,
     settings,
     boards: boardPage,
+    groups: ()=>marketTabs()+social.html(),
+    trade: ()=>marketTabs()+social.html(),
   };
   $("#content").innerHTML = pages[s.page]();
   decorate();
@@ -1124,10 +1205,11 @@ async function addCategory(el) {
   try {
     const name = categoryName(field.value, categories.slice(builtIn.length));
     const custom = await api("categories", "POST", { name });
-    categories = [...builtIn, ...custom];
+    categories = [...new Set([...builtIn, ...custom])];
     if (!el.form) return manageCategories();
     const select = el.form.elements.category;
     select.add(new Option(name, name, true, true));
+    select.dispatchEvent(new Event("change"));
     field.value = "";
     status.textContent = name + " 분류를 추가했어요.";
   } catch (err) {
@@ -1188,6 +1270,13 @@ function verificationDialog() {
     <button class="btn primary" type="submit">인증 완료</button>
     </form>`);
 }
+function displayFields(form) {
+  const c=form.elements.category.value;
+  form.querySelector(".goods-scale").hidden=!variable(c);
+  form.querySelector(".mount-note").textContent=c==="키링" ? "각 선반의 천장에 고리로 걸려요." :
+    c==="가챠" ? "뚜껑이 열린 투명 캡슐에 담겨요." :
+    variable(c) ? "선택한 크기로 선반 위에 놓여요." : "분류에 맞는 크기로 전시돼요.";
+}
 function goodsForm(g, category) {
   prepareCutout();
   const collecting = g?.kind === "expense";
@@ -1206,6 +1295,8 @@ function goodsForm(g, category) {
    'name="category"',
  )}</label><label>작품 · 그룹 · 멤버<input name="series" value="${esc(g?.series)}" maxlength="80" autocomplete="off" placeholder="직접 입력 또는 추천"></label></div>
  <div class="tag-list"></div>
+ <label class="goods-scale">전시 크기${pick("전시 크기",Object.entries(sizes),g?.displaySize||"medium",'name="displaySize"')}</label>
+ <small class="mount-note"></small>
  <details class="category-inline"><summary>새 카테고리 추가</summary>${categoryControls()}</details><div class="form-cols"><label>구매일<input type="date" name="date" value="${g?.date || today()}" required></label><label>구매 가격 (원)<input type="text" inputmode="none" readonly name="price" value="${g ? money(g.price) : ""}" placeholder="금액 입력"></label></div>
  <section class="price-editor" hidden>
  <div class="price-display"><span>구매 가격</span><output></output> 원</div>
@@ -1213,7 +1304,10 @@ function goodsForm(g, category) {
  ${amountPad(true)}</section>
  ${onDevice ? '<input type="hidden" name="mode" value="keep"><p class="form-intro">기기 보관함은 비공개입니다. 온라인 계정에서 공개 범위와 상태를 설정할 수 있어요.</p>' : `<label class="toggle-row"><span><b>굿즈 공개</b><small>전시룸도 공개해야 다른 사람이 볼 수 있어요. 비공개로 바꾸면 대기 중인 신청이 종료됩니다.</small></span><input type="checkbox" name="visible" ${g?.visible ? "checked" : ""}></label><label>상태${pick("상태", Object.entries(accessLabels), g?.mode || "keep", 'name="mode"')}</label>`}<label>나만의 메모<textarea name="note" rows="2" maxlength="2000" placeholder="구매처나 기억하고 싶은 이야기를 적어 주세요.">${esc(g?.note)}</textarea></label><p class="form-error" role="alert"></p><button type="submit" class="btn primary wide">${collecting ? "컬렉션에 등록" : g ? "수정 저장" : "굿즈 등록하기"}</button></form>`,
   );
-  prepareGoodsInputs($("#goods-form"));
+  const form=$("#goods-form");
+  prepareGoodsInputs(form);
+  displayFields(form);
+  form.elements.category.addEventListener("change",()=>displayFields(form));
 }
 function detail(id) {
   const g = activeItems().find((g) => g.id === id);
@@ -1222,7 +1316,7 @@ function detail(id) {
   const own = s.user && !publicItem;
   modal(
     "굿즈 상세",
-    `<div class="detail-photo"><img src="${g.photo}" alt="${esc(g.name)}"></div><div class="detail-title"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span><h3>${esc(g.name)}</h3><p>${esc(g.series || "시리즈 미지정")}</p></div><dl class="detail-fields">${!publicItem ? `<dt>구매 가격</dt><dd>${money(g.price)}원</dd><dt>구매일</dt><dd>${dotted(g.date)}</dd>` : ""}${!onDevice && !publicItem ? `<dt>공개 설정</dt><dd>${g.visible ? (s.user?.public ? "공개" : "전시룸 비공개") : "비공개"}</dd>` : ""}<dt>상태</dt><dd>${tradeLabel(g)}</dd></dl>${!publicItem && g.note ? `<h4>나만의 메모</h4><p class="note">${esc(g.note)}</p>` : ""}<div class="actions">${
+    `<div class="detail-photo"><img src="${g.photo}" alt="${esc(g.name)}"></div><div class="detail-title"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span><h3>${esc(g.name)}</h3><p>${esc(g.series || "시리즈 미지정")}</p></div><dl class="detail-fields">${!publicItem ? `<dt>구매 가격</dt><dd>${money(g.price)}원</dd><dt>구매일</dt><dd>${dotted(g.date)}</dd>` : ""}${!onDevice && !publicItem ? `<dt>공개 설정</dt><dd>${g.visible ? (s.user?.public ? "공개" : "전시룸 비공개") : "비공개"}</dd>` : ""}${variable(g.category)?`<dt>전시 크기</dt><dd>${sizes[g.displaySize]||"중형"}</dd>`:""}<dt>상태</dt><dd>${tradeLabel(g)}</dd></dl>${publicItem && s.visit.user.local && g.caption ? `<p class="note">${esc(g.caption)}</p>`:""}${!publicItem && g.note ? `<h4>나만의 메모</h4><p class="note">${esc(g.note)}</p>` : ""}<div class="actions">${
       g.boardId
         ? `<a class="btn primary" href="#boards/${g.boardId}">뽑기판 보기</a>`
         : own
@@ -1262,41 +1356,32 @@ function requestForm(id, kind) {
   );
 }
 function confirmAction(title, message, action, id, val = "", label = "확인") {
+  const prize = action==="board-run" && (s.boards.find(b=>b.id===id)?.prizes[0] ||
+    s.requests.find(r=>r.board===id)?.topPrize);
   modal(
     title,
-    `<p class="form-intro">${esc(message)}</p><div class="actions">${btn("돌아가기", "close")}${btn(label, action, "btn green", "", `data-id="${esc(id)}" data-val="${esc(val)}"`)}</div>`,
+    `${prize?topPrize(prize):""}<p class="form-intro">${esc(message)}</p><div class="actions">${btn("돌아가기", "close")}${btn(label, action, "btn green", "", `data-id="${esc(id)}" data-val="${esc(val)}"`)}</div>`,
   );
 }
-function freeSpot(items) {
-  for (const y of [34.6, 73.6]) {
-    for (const x of [50, 29, 71, 10, 90]) {
-      if (
-        !items.some(
-          (g) =>
-            g.placement &&
-            Math.abs(g.placement.x - x) < 17 &&
-            Math.abs(g.placement.y - y) < 24,
-        )
-      )
-        return { x, y, size: 18 };
-    }
-  }
-  return { x: 50, y: 50, size: 18 };
+function freeSpot(g) {
+  const rows = currentRows();
+  const all = s.draft ? [...s.draft,...s.draftProps] : [...s.items,...(s.user.props||[])];
+  return vacant(g,rows,all,s.draft && s.lastShelf ? rows-1 : 0);
 }
 function selectArt(id) {
+  const g = selectedPiece(id);
+  if (!g.kind && !g.placement) {
+    const p = freeSpot(g);
+    if (!p) return toast("자리가 부족해요. 선반을 추가해 주세요.");
+    g.placement = p;
+  }
   s.selected = id;
-  const g = s.draft.find((x) => x.id === id);
-  if (!g.placement) g.placement = freeSpot(s.draft);
   render();
-}
-function clampArt(p) {
-  p.x = Math.min(100 - p.size / 2, Math.max(p.size / 2, p.x));
-  // The stage and its framed pieces both have fixed aspect ratios.
-  const halfY = (p.size * 1.6) / 2;
-  p.y = Math.min(100 - halfY, Math.max(halfY, p.y));
+  if (g.category==="키링") swing($(".art.chosen"));
 }
 async function action(a, el) {
   const { id, val } = el.dataset;
+  if (a.startsWith("hub-")) return social.action(a.slice(4),el);
   if (a.startsWith("board-")) return boardAction(a, el);
   if (navs.some((n) => n[0] === a)) {
     go(a);
@@ -1404,12 +1489,43 @@ async function action(a, el) {
       return authNeeded(() => goodsForm(null, val));
     case "display-item": {
       const item = s.items.find((g) => g.id === id);
-      const placement = item.placement ? null : freeSpot(s.items);
+      const placement = item.placement ? null : freeSpot(item);
+      if (!item.placement && !placement) throw new Error("방 꾸미기에서 선반을 추가해 주세요.");
       await api("layout", "PUT", { placements: [{ id, placement }] });
       item.placement = placement;
       close();
       render();
       toast(placement ? "내 전시룸에 올렸어요." : "전시룸에서 내렸어요.");
+      return;
+    }
+    case "swing":
+      if(matchMedia("(prefers-reduced-motion: reduce)").matches) detail(id);
+      else swing(el);
+      return;
+    case "mood":
+      s.draftDecor = val;
+      render();
+      return;
+    case "add-prop": {
+      if (s.draftProps.length>=24) return toast("소품은 24개까지 놓을 수 있어요.");
+      const p=freeSpot({kind:val});
+      if(!p) return toast("자리가 부족해요. 선반을 추가해 주세요.");
+      s.selected="prop:"+s.draftProps.length;
+      s.draftProps.push({kind:val,x:p.x,row:rowAt(p.y,currentRows())});
+      render();
+      $(".art.chosen")?.scrollIntoView({block:"nearest"});
+      return;
+    }
+    case "add-shelf": {
+      if (!s.draft) return;
+      if (s.draftRows >= 30) return toast("선반은 30줄까지 추가할 수 있어요.");
+      const height = shelfHeight(s.draftRows);
+      s.draftRows++;
+      for (const g of s.draft)
+        if (g.placement) g.placement.y *= height / shelfHeight(s.draftRows);
+      s.lastShelf = true;
+      render();
+      $("#stage").scrollIntoView({ block: "end" });
       return;
     }
     case "arrange": {
@@ -1418,20 +1534,14 @@ async function action(a, el) {
         toast("전시할 굿즈를 먼저 골라 주세요.");
         return;
       }
-      if (selected.length > 16) {
-        toast("자동 정렬은 한 번에 16개까지 가능해요.");
-        return;
+      const rows = currentRows();
+      const arranged=[];
+      for (const g of selected.sort((a,b)=>snap(b,rows).size-snap(a,rows).size)) {
+        const placement=vacant(g,rows,[...s.draftProps,...arranged],arranged.length%rows);
+        if(!placement) return toast("선반을 추가하거나 소품을 옮겨 주세요.");
+        arranged.push({...g,placement});
       }
-      const perRow = Math.ceil(selected.length / 2);
-      selected.forEach((g, i) => {
-        const size = Math.min(19, 84 / perRow);
-        const inRow = i < perRow ? perRow : selected.length - perRow;
-        g.placement = {
-          x: 50 + ((i % perRow) - (inRow - 1) / 2) * Math.min(25, 91 / perRow),
-          y: (i < perRow ? 49 : 88) - size * 0.8,
-          size,
-        };
-      });
+      for(const g of arranged) selectedPiece(g.id).placement=g.placement;
       render();
       return;
     }
@@ -1580,6 +1690,10 @@ async function action(a, el) {
       return;
     case "edit-room":
       return authNeeded(() => {
+        s.lastShelf = false;
+        s.draftRows = s.user.shelfRows ?? 2;
+        s.draftProps = structuredClone(s.user.props || []);
+        s.draftDecor = s.user.decor || "plain";
         s.draft = structuredClone(s.items);
         s.selected = null;
         render();
@@ -1590,9 +1704,14 @@ async function action(a, el) {
       render();
       return;
     case "save-layout":
+      for (const g of s.draft)
+        if(g.placement) g.placement=snap(g,s.draftRows);
       await api("layout", "PUT", {
+        shelfRows: s.draftRows,
+        props:s.draftProps, decor:s.draftDecor,
         placements: s.draft.map(({ id, placement }) => ({ id, placement })),
       });
+      Object.assign(s.user,{shelfRows:s.draftRows,props:s.draftProps,decor:s.draftDecor});
       await personal();
       s.draft = null;
       s.selected = null;
@@ -1604,7 +1723,8 @@ async function action(a, el) {
       selectArt(id);
       return;
     case "remove-art":
-      s.draft.find((g) => g.id === s.selected).placement = null;
+      if (s.selected.startsWith("prop:")) s.draftProps.splice(Number(s.selected.slice(5)),1);
+      else selectedPiece(s.selected).placement = null;
       s.selected = null;
       render();
       return;
@@ -1685,7 +1805,9 @@ document.addEventListener("submit", async (e) => {
   const err = f.querySelector(".form-error");
   if (err) err.textContent = "";
   try {
-    if (f.id === "verification-form") {
+    if (f.matches("[data-hub-form]")) {
+      await social.submit(f,b);
+    } else if (f.id === "verification-form") {
       s.user = await api("verification/confirm", "POST", { code: b.code });
       close();
       await route();
@@ -1704,7 +1826,7 @@ document.addEventListener("submit", async (e) => {
       s.query = "";
       s.month = "all";
       close();
-      if (s.page === "boards") await route();
+      if (s.page === "boards" || social.active()) await route();
       else render();
       toast("내 컬렉션을 열었어요.");
       const fn = nextAfterAuth;
@@ -1738,7 +1860,10 @@ document.addEventListener("submit", async (e) => {
       s.series = "";
       s.query = "";
       if (s.draft) {
+        const positions = new Map(s.draft.map((g) => [g.id, g.placement]));
         s.draft = structuredClone(s.items);
+        for (const g of s.draft)
+          if (positions.has(g.id)) g.placement = positions.get(g.id);
         s.selected = null;
       }
       render();
@@ -1778,15 +1903,6 @@ document.addEventListener("input", (e) => {
     s.query = el.value;
     $("#goods-results").innerHTML = results();
   }
-  if (el.id === "art-size" && s.draft) {
-    const p = s.draft.find((g) => g.id === s.selected).placement;
-    p.size = +el.value;
-    clampArt(p);
-    const piece = $(".art.chosen");
-    piece.style.width = p.size + "%";
-    piece.style.left = p.x + "%";
-    piece.style.top = p.y + "%";
-  }
 });
 document.addEventListener("change", (e) => {
   const el = e.target;
@@ -1799,64 +1915,54 @@ document.addEventListener("change", (e) => {
     el.value = "";
   }
 });
-let drag = null,
-  dragged = false;
-document.addEventListener("pointerdown", (e) => {
-  const el = e.target.closest(".editing .art");
-  if (!el || e.button !== 0) return;
-  dragged = false;
-  const g = s.draft.find((x) => x.id === el.dataset.id),
-    rect = $("#stage").getBoundingClientRect();
-  drag = {
-    id: e.pointerId,
-    el,
-    g,
-    rect,
-    startX: e.clientX,
-    startY: e.clientY,
-    x: g.placement.x,
-    y: g.placement.y,
-  };
+let drag = null, dragged = false;
+function movePiece(g,el,x,row) {
+  const p=anchored(g,currentRows(),x,row);
+  if(g.kind) Object.assign(g,{x:p.x,row:rowAt(p.y,currentRows())});
+  else g.placement=p;
+  el.style.left=p.x+"%";
+  el.style.top=p.y+"%";
+}
+document.addEventListener("pointerdown",e=>{
+  const el=e.target.closest("#stage .art");
+  if(!el || e.button!==0 || !e.isPrimary) return;
+  if(!s.draft) return;
+  swing(el);
+  dragged=false;
+  const g=selectedPiece(el.dataset.id);
+  drag={id:e.pointerId,g,el,rect:$("#stage").getBoundingClientRect(),
+    startX:e.clientX,startY:e.clientY,x:parseFloat(el.style.left),y:parseFloat(el.style.top)};
   el.setPointerCapture(e.pointerId);
 });
-document.addEventListener("pointermove", (e) => {
-  if (!drag || drag.id !== e.pointerId) return;
-  const { g, rect, el, startX, startY, x, y } = drag;
-  if (Math.hypot(e.clientX - startX, e.clientY - startY) > 3) dragged = true;
-  if (!dragged) return;
-  const p = g.placement;
-  p.x = x + ((e.clientX - startX) / rect.width) * 100;
-  p.y = y + ((e.clientY - startY) / rect.height) * 100;
-  clampArt(p);
-  el.style.left = p.x + "%";
-  el.style.top = p.y + "%";
+document.addEventListener("pointermove",e=>{
+  if(!drag || drag.id!==e.pointerId || !s.draft) return;
+  const {g,el,rect,startX,startY,x,y}=drag;
+  if(Math.hypot(e.clientX-startX,e.clientY-startY)>3) dragged=true;
+  if(!dragged) return;
+  movePiece(g,el,x+(e.clientX-startX)/rect.width*100,
+    rowAt(y+(e.clientY-startY)/rect.height*100,currentRows()));
 });
 function finishDrag(e) {
-  if (drag && e.pointerId === drag.id) {
-    const id = drag.g.id;
-    drag = null;
-    if (dragged) {
-      selectArt(id);
-      setTimeout(() => (dragged = false), 0);
-    }
-  }
+  if(!drag || drag.id!==e.pointerId) return;
+  const {el,startX}=drag;
+  drag=null;
+  if(!dragged || !s.draft || !el.isConnected) return;
+  s.selected=el.dataset.id;
+  render();
+  swing($(".art.chosen"),Math.sign(e.clientX-startX||1)*4);
+  setTimeout(()=>dragged=false,0);
 }
-document.addEventListener("pointerup", finishDrag);
-document.addEventListener("pointercancel", finishDrag);
-document.addEventListener("keydown", (e) => {
-  const el = e.target.closest(".editing .art");
-  if (
-    !el ||
-    !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)
-  )
-    return;
+document.addEventListener("pointerup",finishDrag);
+document.addEventListener("pointercancel",finishDrag);
+document.addEventListener("keydown",e=>{
+  const el=e.target.closest(".editing .art");
+  if(!el || !["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key)) return;
   e.preventDefault();
-  const p = s.draft.find((g) => g.id === el.dataset.id).placement;
-  p.x += e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
-  p.y += e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
-  clampArt(p);
-  el.style.left = p.x + "%";
-  el.style.top = p.y + "%";
+  const x=parseFloat(el.style.left);
+  const row=rowAt(parseFloat(el.style.top),currentRows());
+  movePiece(selectedPiece(el.dataset.id),el,x+(e.key==="ArrowLeft"?-1:e.key==="ArrowRight"?1:0),
+    row+(e.key==="ArrowUp"?-1:e.key==="ArrowDown"?1:0));
+  swing(el);
 });
 window.addEventListener("hashchange", route);
 // Pick up approvals and newly opened slots without resetting the user's place.
@@ -1894,6 +2000,21 @@ setInterval(async () => {
 }, 10000);
 
 let guestBoard = "";
+function gradeIcon(grade) {
+  return grade ? `<i class="prize-grade grade-${grade}" aria-label="${grade}상">${grade}</i>` : "";
+}
+function prizeTitle(p) {
+  return esc(p.label || p.name);
+}
+function topPrize(p) {
+  return `<div class="prize-feature"><img src="${p.photo}" alt="${esc(p.name)}"><div>${gradeIcon("A")}<strong>${prizeTitle(p)}</strong>${p.slot?"<small>당첨 완료</small>":""}</div></div>`;
+}
+function boardPreview(b) {
+  return `<div class="grade-preview">
+    <div class="grade-hero"><img src="${b.prizes[0].photo}" alt="${esc(b.prizes[0].name)}">${gradeIcon("A")}${b.prizes[0].slot?"<small>당첨 완료</small>":""}</div>
+    <div class="grade-summary">${b.prizes.slice(0,5).map(p=>`<div>${gradeIcon(p.grade)}<span class="${p.slot?"graded-done":""}">${prizeTitle(p)}</span></div>`).join("")}
+    ${b.prizes.length>5?`<small>그 외 경품 ${b.prizes.length-5}개</small>`:""}</div></div>`;
+}
 function drawRequest(r, received) {
   const options =
     r.status === "pending"
@@ -1906,7 +2027,7 @@ function drawRequest(r, received) {
       : [];
   return `<article class="request panel"><div><span class="badge cat1">도전 뽑기</span> <span class="status">${r.status === "accepted" ? "뽑기 가능" : statusNames[r.status]}</span></div>
  <h3>${esc(r.goodsName)}</h3><small>${esc(received ? r.senderName : r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small>
- <p>${esc(r.message)}</p><div class="actions"><a class="btn small" href="#boards/${r.board}">뽑기판 보기</a>
+ ${r.topPrize?topPrize(r.topPrize):""}<p>${esc(r.message)}</p><div class="actions"><a class="btn small" href="#boards/${r.board}">뽑기판 보기</a>
  ${options.map(([name, status]) => ticketButton(name, status, r.board, r.id)).join("")}</div></article>`;
 }
 function ticketButton(label, status, id, ticket = "") {
@@ -1929,7 +2050,7 @@ const paperStar = `<svg viewBox="0 0 64 64" aria-hidden="true">
 function prizeGroups(b) {
   const groups = new Map();
   for (const p of b.prizes) {
-    const key = sampling() && b.id === "retro" ? p.name : p.id;
+    const key = sampling() && b.id === "retro" && !p.grade ? "other:"+p.name : p.id;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(p);
   }
@@ -1978,13 +2099,7 @@ function boardPage() {
      return `<a href="#boards/${b.id}" class="board-card panel">
     <div class="ticket-caption"><span>${esc(b.ownerName)}</span><b>${state}</b></div>
     <h3><i class="slip">${paperStar}</i>${esc(b.title)}</h3>
-    <div class="prize-strip">${prizeGroups(b)
-      .slice(0, 5)
-      .map(
-        (group) =>
-          `<img class="${group.every((p) => p.slot) ? "claimed" : ""}" loading="lazy" src="${group[0].photo}" alt="${esc(group[0].name)}">`,
-      )
-      .join("")}</div>
+    ${boardPreview(b)}
     <div class="ticket-caption"><strong>1회 ${money(b.price)}원</strong><span>${left} / ${b.prizes.length}장 ${I("right", 16)}</span></div></a>`;
    })
    .join(
@@ -2026,6 +2141,7 @@ function boardDetail(b) {
   return `<section class="draw-detail">
     <div class="draw-tools">${ib("뽑기판 목록", "open-boards", "right")}<strong>1회 ${money(b.price)}원</strong>
     ${sampling() ? btn(guest ? "방장으로 보기" : "참여자로 보기", "board-role", "btn small", "", `data-id="${b.id}"`) : `<span>${esc(b.ownerName)}</span>`}${ib("새로고침", "board-refresh", "refresh")}</div>
+    ${topPrize(b.prizes[0])}
     <div class="draw-layout"><div>
     <div class="paper-board">
     <div class="paper-head"><h1 class="paper-title ${b.title.length > 13 ? "long" : ""}">${esc(b.title)}</h1><strong aria-label="총 ${n}장 중 ${n - drawn.size}장 남음">${n - drawn.size} / ${n}장</strong></div>
@@ -2033,7 +2149,7 @@ function boardDetail(b) {
       .map((_, i) => {
         const slot = i + 1,
           p = drawn.get(slot);
-        return `<button type="button" class="ticket ${p ? "torn" : "slip"}" data-act="board-pick" data-id="${b.id}" data-val="${slot}" data-ticket="${active?.id || ""}" ${ready && !p ? "" : "disabled"} aria-label="${slot}번 ${p ? esc(p.name) + " 당첨 완료" : "뽑기 쪽지"}">${p ? `<img src="${p.photo}" alt="">` : paperStar}</button>`;
+        return `<button type="button" class="ticket ${p ? "torn" : "slip"}" data-act="board-pick" data-id="${b.id}" data-val="${slot}" data-ticket="${active?.id || ""}" ${ready && !p ? "" : "disabled"} aria-label="${slot}번 ${p ? (p.grade?p.grade+"상 ":"")+prizeTitle(p) + " 당첨 완료" : "뽑기 쪽지"}">${p ? `<img src="${p.photo}" alt="">${gradeIcon(p.grade)}` : paperStar}</button>`;
       })
       .join("")}</div></div>
     <div class="draw-controls">${controls}</div>
@@ -2053,7 +2169,7 @@ function boardDetail(b) {
             : !left && own && wins.length
               ? esc(wins[0].senderName) + " 당첨"
               : "";
-        return `<div class="${left ? "" : "claimed"}"><img src="${p.photo}" loading="lazy" alt=""><span>${esc(p.name)}</span>${mine ? "<b>내 당첨</b>" : ""}${status ? `<strong>${status}</strong>` : ""}${!left && !mine && !status ? "<b>당첨</b>" : ""}</div>`;
+        return `<div class="${left ? "" : "claimed"}">${gradeIcon(p.grade)}<img src="${p.photo}" loading="lazy" alt=""><span>${prizeTitle(p)}${p.label && p.label!==p.name?`<small class="original-prize">${esc(p.name)}</small>`:""}</span>${mine ? "<b>내 당첨</b>" : ""}${status ? `<strong>${status}</strong>` : ""}${!left && !mine && !status ? "<b>당첨</b>" : ""}</div>`;
       })
       .join("")}</div></section></div></section>`;
 }
@@ -2078,23 +2194,56 @@ function newBoard() {
  <label>뽑기 이름<input name="title" maxlength="48" required placeholder="예) 겨울 팝업 랜덤 키링"></label>
  <label>1회 가격 (원)<input name="price" inputmode="numeric" type="number" min="0" max="99999999" required placeholder="예) 3500"></label>
  <div><b>경품 선택 <output>0개</output></b><p class="hint">2~60개 선택 · 굿즈 한 개당 한 장${sampling() ? "" : " · 공개 굿즈만 선택 가능"}</p></div>
+ <p class="hint">선택한 순서대로 A~E상을 지정해요. 여섯 번째부터는 등급이 없어요.</p>
  <div class="prize-choices">${pool.map((g) => `<label><input type="checkbox" name="items" value="${g.id}"><img src="${g.photo}" alt=""><span>${esc(g.name)}</span></label>`).join("")}</div>
+ <section class="rank-editor" hidden><b>경품 순서와 표시 이름</b>
+ <p class="hint">A상이 대표 사진이에요. 표시 이름을 비워 두면 굿즈 이름이 그대로 보여요.</p><div class="rank-list"></div></section>
  ${pool.length < 2 ? '<p class="hint">선택 가능한 굿즈가 부족해요. 컬렉션에 굿즈를 먼저 등록해 주세요.</p>' : ""}
  <p class="hint">${sampling() ? "샘플에서만 체험해요." : "가격은 안내용이며 앱에서 결제되지 않아요."} 경품은 다른 거래에 사용할 수 없어요. 마감하면 뽑히지 않은 굿즈만 다시 사용할 수 있어요.</p>
  <p class="form-error" role="alert"></p><button type="submit" class="btn primary wide" disabled>뽑기판 열기</button></form>`,
   );
   const f = $("#board-form");
-  f.onchange = () => {
-    const n = f.querySelectorAll("input:checked").length;
-    f.querySelector("output").textContent = n + "개";
-    f.querySelector("button").disabled = n < 2 || n > 60;
+  const chosen = f.prizes = [];
+  const editor=f.querySelector(".rank-editor");
+  function update() {
+    editor.hidden=!chosen.length;
+    f.querySelector("output").textContent=chosen.length+"개";
+    f.querySelector("[type=submit]").disabled=chosen.length<2||chosen.length>60;
+    editor.querySelector(".rank-list").innerHTML=chosen.map(({item,label},i)=>{
+      const grade=gradeAt(i);
+      return `<div class="rank-row" data-index="${i}">
+        ${gradeIcon(grade)||`<small>${i+1}</small>`}<img src="${item.photo}" alt="">
+        <div><b>${esc(item.name)}</b>${grade?`<input aria-label="${grade}상 표시 이름" maxlength="60" value="${esc(label)}" placeholder="${esc(item.name)}">`:""}</div>
+        <button type="button" data-shift="-1" aria-label="${esc(item.name)} 위로" ${i?"":"disabled"}>↑</button>
+        <button type="button" data-shift="1" aria-label="${esc(item.name)} 아래로" ${i+1<chosen.length?"":"disabled"}>↓</button></div>`;
+    }).join("");
+  }
+  f.onchange = ({target})=>{
+    if(target.name!=="items")return;
+    if(target.checked)chosen.push({item:pool.find(g=>g.id===target.value),label:""});
+    else chosen.splice(chosen.findIndex(g=>g.item.id===target.value),1);
+    update();
+  };
+  editor.oninput=({target})=>{
+    chosen[Number(target.closest(".rank-row").dataset.index)].label=target.value;
+  };
+  editor.onclick=({target})=>{
+    const button=target.closest("[data-shift]");
+    if(!button)return;
+    const i=Number(button.closest(".rank-row").dataset.index);
+    const j=i+Number(button.dataset.shift);
+    if(!chosen[j])return;
+    [chosen[i],chosen[j]]=[chosen[j],chosen[i]];
+    update();
+    editor.querySelector(`[data-index="${j}"]`).scrollIntoView({block:"nearest"});
   };
 }
 async function createDraw(f, data) {
   const { id } = await api("boards", "POST", {
     title: data.title,
     price: Number(data.price),
-    items: new FormData(f).getAll("items"),
+    items: f.prizes.map(g=>g.item.id),
+    labels: f.prizes.slice(0,5).map(g=>g.label),
   });
   close();
   go("boards/" + id);
@@ -2172,7 +2321,7 @@ async function boardAction(a, el) {
         if (prize)
           modal(
             "당첨!",
-            `<section class="win"><div class="reveal"><img src="${prize.photo}" alt=""><div class="slip" aria-hidden="true">${paperStar}</div></div><h3>${esc(prize.name)}</h3>${btn("확인", "close", "btn primary wide")}</section>`,
+            `<section class="win"><div class="reveal"><img src="${prize.photo}" alt=""><div class="slip" aria-hidden="true">${paperStar}</div></div><h3>${gradeIcon(prize.grade)} ${prizeTitle(prize)}</h3>${btn("확인", "close", "btn primary wide")}</section>`,
           );
       } else
         toast(
@@ -2190,6 +2339,19 @@ async function boardAction(a, el) {
 
 async function boot() {
   try {
+    if(onDevice) {
+      try {
+        const db=await wallDB;
+        const read=db.transaction("choices").objectStore("choices").get("fandom-v1");
+        const photos = await new Promise((resolve,reject)=>{
+          read.onsuccess=()=>resolve(read.result);
+          read.onerror=()=>reject(read.error);
+        });
+        if(photos) loadFandom(photos);
+      } catch {
+        console.warn("샘플 사진을 읽지 못해 기본 포스터를 사용해요.");
+      }
+    }
     s.user = (await api("me")).user;
     await personal();
     await route();

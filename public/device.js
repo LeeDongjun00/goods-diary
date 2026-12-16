@@ -1,5 +1,6 @@
 import { categoryName } from "./categories.js";
-import { demoItems } from "./catalog.js";
+import { socialDemo } from "./social-demo.js";
+import { demoItems, categories, displaySizes, roomDecor, validProps } from "./catalog.js";
 import {
   createBoard,
   updateBoard,
@@ -7,13 +8,26 @@ import {
   ticketRequests,
 } from "./lottery.js";
 
+import { prepareDemo, seedDemo } from "./demo.js";
+import { loadFandom } from "./neighbors.js";
+
+let demo;
+let demoError = false;
+try {
+  demo = await prepareDemo();
+  if (demo) loadFandom(demo.photos);
+} catch {
+  demoError = true;
+  console.warn("샘플 묶음을 읽지 못했어요. 기존 보관함을 사용해요.");
+}
+
 const sample = localStorage.getItem("goods-sample") === "on";
 const initialProfile = {
   id: sample ? "sample-device" : "device",
   name: sample ? "샘플 보관함" : "기기 보관함",
   roomName: sample ? "샘플 수집방" : "나의 작은 수집방",
   public: false,
-  theme: "ribbon",
+  theme: "oak",
 };
 function seedSamples(tx) {
   const goods = tx.objectStore("goods");
@@ -124,15 +138,23 @@ const database = new Promise((resolve, reject) => {
     2,
   );
   open.onupgradeneeded = (event) => {
+    if (event.oldVersion === 0 && demoError && (sample || !localStorage.getItem('goods-sample'))) {
+      open.transaction.abort();
+      return;
+    }
     const db = open.result;
     if (!db.objectStoreNames.contains("goods"))
       db.createObjectStore("goods", { keyPath: "id" });
     if (!db.objectStoreNames.contains("settings"))
       db.createObjectStore("settings");
     db.createObjectStore("entries", { keyPath: "id" });
-    if (sample && event.oldVersion === 0) seedSamples(open.transaction);
+    if (sample && event.oldVersion === 0) {
+      if (demo) seedDemo(open.transaction, demo);
+      else seedSamples(open.transaction);
+    }
   };
   open.onsuccess = () => {
+    demo = undefined;
     open.result.onversionchange = () => open.result.close();
     resolve(open.result);
   };
@@ -204,7 +226,7 @@ async function sampleBoards(path, method, data) {
       read.onsuccess = () => {
         const boards = read.result || [];
         const sampleDraw = boards.find((b) => b.id === "retro");
-        if (sampleDraw && sampleDraw.title !== sampleDrawTitle) {
+        if (sampleDraw && !sampleDraw.themed && sampleDraw.title !== sampleDrawTitle) {
           sampleDraw.title = sampleDrawTitle;
           settings.put(boards, "boards");
         } else if (!sampleDraw) {
@@ -266,7 +288,11 @@ async function sampleBoards(path, method, data) {
   });
 }
 
+const withSize = (item) => ({ displaySize: "medium", ...item });
+
 export async function deviceApi(path, method, data) {
+  if (path === "social" || path.startsWith("social/"))
+    return socialDemo(transaction, initialProfile, path, method, data);
   if (
     sample &&
     (path === "requests" || path === "boards" || path.startsWith("boards/"))
@@ -280,7 +306,7 @@ export async function deviceApi(path, method, data) {
       (settings, finish, tx, abort) => {
         const read = settings.get("categories");
         read.onsuccess = () => {
-          const custom = read.result || [];
+          const custom = (read.result || []).filter((name) => !categories.includes(name));
           if (method === "GET") return finish(custom);
           if (method === "POST") {
             try {
@@ -310,7 +336,16 @@ export async function deviceApi(path, method, data) {
   if (path === "me") {
     const user = await transaction("settings", "readonly", (store, finish) => {
       const read = store.get("profile");
-      read.onsuccess = () => finish(read.result || initialProfile);
+      const rows = store.get("shelfRows");
+      const decor = store.get("decor");
+      const props = store.get("props");
+      props.onsuccess = () => finish({
+        props: props.result ?? [],
+        ...initialProfile, ...read.result,
+        theme: read.result?.theme ?? initialProfile.theme,
+        shelfRows: rows.result ?? 2,
+        decor: decor.result ?? "plain",
+      });
     });
     return { user };
   }
@@ -325,7 +360,13 @@ export async function deviceApi(path, method, data) {
       throw new Error("닉네임과 전시룸 이름을 입력해 주세요.");
     return transaction("settings", "readwrite", (store, finish) => {
       store.put(profile, "profile");
-      finish(profile);
+      const rows = store.get("shelfRows");
+      const decor = store.get("decor");
+      const props = store.get("props");
+      props.onsuccess = () => finish({
+        props: props.result ?? [],
+        ...profile, shelfRows: rows.result ?? 2, decor: decor.result ?? "plain",
+      });
     });
   }
   if (path === "requests" || path === "rooms") return [];
@@ -340,7 +381,7 @@ export async function deviceApi(path, method, data) {
           const newest = (a, b) =>
             b.date.localeCompare(a.date) || b.created - a.created;
           finish({
-            items: items.result.sort(newest),
+            items: items.result.map(withSize).sort(newest),
             entries: entries.result.sort(newest),
           });
         };
@@ -382,23 +423,45 @@ export async function deviceApi(path, method, data) {
       const read = store.getAll();
       read.onsuccess = () =>
         finish(
-          read.result.sort(
+          read.result.map(withSize).sort(
             (a, b) => b.date.localeCompare(a.date) || b.created - a.created,
           ),
         );
     });
   }
   if (path === "layout") {
-    return transaction("goods", "readwrite", (store, finish) => {
+    const { shelfRows: rows, decor, props } = data;
+    if (props !== undefined && !validProps(props))
+      throw new Error("소품 종류와 위치를 확인해 주세요. 최대 24개까지 배치할 수 있습니다.");
+    if (decor !== undefined && !roomDecor.includes(decor))
+      throw new Error("전시룸 장식을 확인해 주세요.");
+    if (!Array.isArray(data.placements) || data.placements.some((item) => {
+      if (!item || typeof item.id !== "string") return true;
+      const p = item.placement;
+      if (p === null) return false;
+      return !p || ![p.x, p.y, p.size].every(Number.isFinite) ||
+        p.size < 5 || p.size > 35 || p.x < p.size / 2 || p.x > 100 - p.size / 2 ||
+        p.y < 0 || p.y > 100;
+    })) throw new Error("배치 범위를 확인해 주세요.");
+    if (rows !== undefined && (!Number.isInteger(rows) || rows < 2 || rows > 30))
+      throw new Error("선반 수를 확인해 주세요.");
+    return transaction(["goods", "settings"], "readwrite", (store, finish, tx) => {
+      if (props !== undefined) tx.objectStore("settings").put(props, "props");
+      if (decor !== undefined) tx.objectStore("settings").put(decor, "decor");
+      if (rows !== undefined) tx.objectStore("settings").put(rows, "shelfRows");
       for (const { id, placement } of data.placements) {
         const read = store.get(id);
         read.onsuccess = () => {
-          if (read.result) store.put({ ...read.result, placement });
+          if (!read.result) return tx.abort();
+          store.put({ ...read.result, placement });
         };
       }
       finish({});
     });
   }
+  if ((path === "goods" || path.startsWith("goods/")) &&
+      data?.displaySize !== undefined && !displaySizes.includes(data.displaySize))
+    throw new Error("굿즈 크기를 확인해 주세요.");
   if (path === "goods" && method === "POST") {
     const { purchaseId, ...details } = data;
     const id = purchaseId || crypto.randomUUID();
@@ -420,7 +483,7 @@ export async function deviceApi(path, method, data) {
           };
         }
         goods.add({
-          ...details,
+          ...withSize(details),
           id,
           created: Date.now(),
           favorite: false,
