@@ -6,8 +6,9 @@ export function socialApi({ db, transaction, current, privateUser, body, fail })
     kind TEXT NOT NULL, details TEXT NOT NULL, photo BLOB
   );
   CREATE INDEX IF NOT EXISTS social_kind ON social_posts(kind);`);
-  const list = db.prepare(`SELECT s.details,u.name FROM social_posts s JOIN users u
+  const list = db.prepare(`SELECT s.details,u.name,u.public,u.avatarKey FROM social_posts s JOIN users u
     ON u.id=s.owner WHERE s.kind=? ORDER BY s.rowid DESC`);
+  const writer = db.prepare("SELECT name FROM users WHERE id=?");
   const image = db.prepare("SELECT photo FROM social_posts WHERE id=?");
   const find = db.prepare("SELECT details FROM social_posts WHERE id=?");
   const add = db.prepare("INSERT INTO social_posts(id,owner,kind,details,photo) VALUES(?,?,?,?,?)");
@@ -28,10 +29,19 @@ export function socialApi({ db, transaction, current, privateUser, body, fail })
     if (method === "GET" && kinds.includes(key)) {
       const user = current(req);
       const now = Date.now();
-      const posts = list.all(key).map(({ details, name }) => {
+      const names = new Map();
+      const posts = list.all(key).map(({ details, name, public: visible, avatarKey }) => {
         const post = JSON.parse(details);
         post.ownerName = name;
-        return viewPost(post, user, now);
+        const view = viewPost(post, user, now);
+        if (visible && avatarKey) view.ownerAvatar = "/api/avatars/" + post.owner + "?v=" + avatarKey;
+        for (const entry of [...(view.comments || []), ...view.notes, ...view.offers]) {
+          const id = entry.author || entry.sender;
+          if (!id) continue;
+          if (!names.has(id)) names.set(id, writer.get(id)?.name);
+          entry.name = names.get(id) || entry.name;
+        }
+        return view;
       });
       return { now, posts };
     }

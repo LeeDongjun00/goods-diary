@@ -144,7 +144,58 @@ function go(page) {
   if (location.hash.slice(1) === page) route();
   else location.hash = page;
 }
+function profileButton(id, name, avatar = "") {
+  const label = id && id === s.user?.id ? s.user.name : name;
+  const content = avatar + "<strong>" + esc(label) + "</strong>";
+  if (!id) return `<button type="button" class="profile-visit" data-act="unknown-profile">${content}</button>`;
+  return `<button type="button" class="profile-visit" data-act="visit-profile" data-id="${esc(id)}" aria-label="${esc(label)} 전시룸 보기">${content}</button>`;
+}
+
+// Only the sample storage has simulated draw participants without accounts.
+function sampleParticipant(id) {
+  if (!sampling()) return;
+  const ticket = s.requests.find(r => r.kind === "draw" && r.sender === id);
+  if (!ticket) return;
+  const start = Array.from(id).reduce((n,c)=>n+c.charCodeAt(0),0) % demoItems.length;
+  const items = Array.from({length:3},(_,i) => ({
+    ...demoItems[(start+i)%demoItems.length], mode:"keep",
+    placement:{x:24+26*i,y:35,size:18},
+  }));
+  return { user:{id,name:ticket.senderName,roomName:ticket.senderName+"의 수집방",
+    local:true,level:1,pick:0,theme:"oak",bio:"샘플 참여자"}, items };
+}
+
+let roomOrigin;
+function visitProfile(id) {
+  if (!id) return;
+  const own = id === s.user?.id;
+  const target = own ? "#room" : "#visit/" + encodeURIComponent(id);
+  if (location.hash === target) return;
+  const post = $("#dialog[open] .hub-detail")?.dataset.post;
+  const input = post ? $("#dialog textarea") : $(".news-comments textarea");
+  roomOrigin = {hash:location.hash, post, draft:input?.value, y:window.scrollY,
+    dialogY:$("#dialog").scrollTop, account:s.user?.id};
+  history.pushState({profileVisit:true}, "", target);
+  return route();
+}
+
+function resumeAfterVisit() {
+  if (!roomOrigin || history.state?.profileVisit) return;
+  const previous = roomOrigin;
+  roomOrigin = null;
+  if (previous.hash !== location.hash || previous.account !== s.user?.id) return;
+  if (previous.post && social.active()) {
+    social.resume(previous.post);
+    $("#dialog").scrollTop = previous.dialogY;
+  }
+  const input = previous.post ? $("#dialog[open] .hub-detail textarea") : $(".news-comments textarea");
+  if (input && previous.draft) input.value = previous.draft;
+  window.scrollTo(0,previous.y);
+}
+
+
 const social = community({
+  profileButton,
   api, esc, btn, icon:I, modal, close, toast, authNeeded, verificationDialog,
   openNews(id) {
     history.pushState({ fromNews: true }, "", "#news/" + id);
@@ -202,7 +253,7 @@ async function route() {
       s.rooms = rooms;
     }
     if (s.page === "visit") {
-      const local = neighbors.find((r) => r.user.id === id);
+      const local = neighbors.find((r) => r.user.id === id) || sampleParticipant(id);
       const r =
         local ||
         (id === "studio"
@@ -218,14 +269,16 @@ async function route() {
     }
     render();
     window.scrollTo(0, 0);
+    resumeAfterVisit();
   } catch (e) {
     if (seq === sequence) {
+      if (s.page==="visit") s.visit=null;
       chrome();
       $("#content").innerHTML = empty(
         "room",
         esc(e.message),
-        "공개된 전시룸 목록을 확인해 주세요.",
-        btn("전시룸 둘러보기", "explore"),
+        s.page === "visit" ? "비공개이거나 현재 볼 수 없는 전시룸이에요." : "공개된 전시룸 목록을 확인해 주세요.",
+        history.state?.profileVisit ? btn("돌아가기","visit-back") : btn("전시룸 둘러보기", "explore"),
       );
     }
   }
@@ -275,12 +328,12 @@ function settings() {
   const banner = themes.home.find(([key]) => key === choiceFor("home").theme);
   const sample = sampling();
   return `<section class="preferences">
-    <button class="my-profile" data-act="profile">
+    <div class="my-profile"><button class="my-room-link" ${s.user?`data-act="visit-profile" data-id="${esc(s.user.id)}"`:'data-act="profile"'}>
       <img src="${portrait(s.user)}" alt="">
       <span><strong>${esc(s.user?.name || "로그인")}</strong>
       <small>${s.user ? esc(s.user.roomName) + " · " + (s.user.public ? "공개" : "비공개") : "계정을 만들고 내 전시룸을 시작하세요"}</small></span>
-      ${I("edit", 20)}
-    </button>
+      </button>${ib("프로필 설정","profile","edit")}
+    </div>
     <div class="preference-groups">
       <section><h2>나의 다이어리</h2><div>
         ${row("palette", "커스텀", "customize", palette[1])}
@@ -307,7 +360,7 @@ function settings() {
                 sample ? "내 보관함으로 전환" : "샘플 보관함 열기",
                 "switch-storage",
                 sample ? "샘플 사용 중" : "",
-              )
+              ) + (sample && s.user.hasStarter ? row("box", localStorage.getItem("goods-sample-view")==="starter" ? "모찌서랍 샘플 열기" : "이전 샘플 보관함 열기", "sample-view") : "")
             : android
               ? row("box", "기기 보관함", "local-home")
               : ""
@@ -331,7 +384,7 @@ function home() {
   const xp = (s.user?.xp ?? 0) % perLevel;
   const favRail = s.user
     ? `<section class="collector-card" aria-label="내 프로필과 최애 픽">
-      <button class="collector-info" data-act="profile" aria-label="${esc(s.user.name)} 프로필">
+      <button class="collector-info" data-act="visit-profile" data-id="${esc(s.user.id)}" aria-label="내 전시룸 보기">
         <img src="${portrait(s.user)}" alt="">
         <strong>${esc(s.user.name)}</strong>
         <span><b>Lv.${s.user.level}</b> ${xp} / ${perLevel} XP</span>
@@ -781,7 +834,7 @@ function room() {
     items = s.draft || activeItems(),
     shown = items.filter((g) => g.placement);
   const action = visit
-    ? btn("전시룸 목록", "explore", "btn", "globe")
+    ? history.state?.profileVisit ? btn("돌아가기","visit-back","btn") : btn("전시룸 목록", "explore", "btn", "globe")
     : s.draft
       ? btn("배치 저장", "save-layout", "btn primary", "check")
       : btn("방 꾸미기", "edit-room", "btn primary", "edit");
@@ -1108,7 +1161,7 @@ function explore() {
       }))
     : s.rooms.filter((u) => u.id !== mine?.id);
   const ownCard = mine
-    ? `<section class="social-mine">
+    ? `<section class="social-mine"><button type="button" class="card-action" aria-label="내 전시룸 보기" data-act="visit-profile" data-id="${esc(mine.id)}"></button>
  ${roomCover(mine, s.items, true)}
  <div><small>${I(mine.public ? "globe" : "lock", 14)} ${sampling() ? "샘플 보관함" : mine.public ? "공개 중" : "나만 볼 수 있어요"}</small>
  <h2>${esc(mine.roomName)}</h2>
@@ -1143,7 +1196,7 @@ function requests() {
       .map((r) =>
         r.kind === "draw"
           ? drawRequest(r, received)
-          : `<article class="request panel"><div><span class="badge cat1">${r.kind === "sell" ? "구매" : "교환"} 신청</span> <span class="status">${statusNames[r.status]}</span></div>${sampling() && r.demoPhoto ? `<a class="sent-item" href="#visit/${r.owner}"><img src="${r.demoPhoto}" alt=""><div><h3>${esc(r.goodsName)}</h3><small>${esc(r.ownerName)} · ${dotted(r.created.slice(0,10))}</small></div>${I("right",18)}</a>` : `<h3>${esc(r.goodsName)}</h3><small>${received ? "보낸 사람 " + esc(r.senderName) : "받는 사람 " + esc(r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small>` }<p>${esc(r.message)}</p>${
+          : `<article class="request panel"><div><span class="badge cat1">${r.kind === "sell" ? "구매" : "교환"} 신청</span> <span class="status">${statusNames[r.status]}</span></div>${sampling() && r.demoPhoto ? `<a class="sent-item" href="#visit/${r.owner}"><img src="${r.demoPhoto}" alt=""><div><h3>${esc(r.goodsName)}</h3><small>${esc(r.ownerName)} · ${dotted(r.created.slice(0,10))}</small></div>${I("right",18)}</a>` : `<h3>${esc(r.goodsName)}</h3><small>${received ? "보낸 사람 " + profileButton(r.sender,r.senderName) : "받는 사람 " + profileButton(r.owner,r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small>` }<p>${esc(r.message)}</p>${
               r.status === "pending"
                 ? `<div class="actions">${(received
                     ? [
@@ -1492,6 +1545,17 @@ async function action(a, el) {
     return;
   }
   switch (a) {
+    case "unknown-profile": {
+      const message="이전 기록에 작성자 정보가 없어 전시룸을 열 수 없어요.";
+      const notice=$("#dialog[open] .hub-detail > .form-error");
+      if(notice) notice.textContent=message;
+      else toast(message);
+      return;
+    }
+    case "visit-profile":
+      return visitProfile(id);
+    case "visit-back":
+      return history.back();
     case "demo-social":
       demoSocial = !demoSocial;
       localStorage.setItem("goods-social-demo", demoSocial ? "on" : "off");
@@ -1507,8 +1571,15 @@ async function action(a, el) {
     case "local-home":
       location.href = localHome;
       return;
+    case "sample-view":
+      if (!sampling() || !s.user.hasStarter) return;
+      localStorage.setItem("goods-sample-view", localStorage.getItem("goods-sample-view")==="starter" ? "fandom" : "starter");
+      history.replaceState(null,"","#home");
+      location.reload();
+      return;
     case "switch-storage":
       if (!onDevice) return;
+      localStorage.removeItem("goods-sample-view");
       localStorage.setItem("goods-sample", sampling() ? "off" : "on");
       history.replaceState(
         null,
@@ -2143,7 +2214,7 @@ function drawRequest(r, received) {
         : [["신청 취소", "cancelled"]]
       : [];
   return `<article class="request panel"><div><span class="badge cat1">도전 뽑기</span> <span class="status">${r.status === "accepted" ? "뽑기 가능" : statusNames[r.status]}</span></div>
- <h3>${esc(r.goodsName)}</h3><small>${esc(received ? r.senderName : r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small>
+ <h3>${esc(r.goodsName)}</h3><small>${received ? profileButton(r.sender,r.senderName) : profileButton(r.owner,r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small>
  ${r.topPrize?topPrize(r.topPrize):""}<p>${esc(r.message)}</p><div class="actions"><a class="btn small" href="#boards/${r.board}">뽑기판 보기</a>
  ${options.map(([name, status]) => ticketButton(name, status, r.board, r.id)).join("")}</div></article>`;
 }
@@ -2213,11 +2284,11 @@ function boardPage() {
              : !b.available
                ? "예약 완료"
                : "참여 가능";
-     return `<a href="#boards/${b.id}" class="board-card panel">
-    <div class="ticket-caption"><span>${esc(b.ownerName)}</span><b>${state}</b></div>
+     return `<article class="board-card panel"><a class="card-action" href="#boards/${b.id}" aria-label="${esc(b.title)} 뽑기판 보기"></a>
+    <div class="ticket-caption">${profileButton(b.owner,b.ownerName)}<b>${state}</b></div>
     <h3><i class="slip">${paperStar}</i>${esc(b.title)}</h3>
     ${boardPreview(b)}
-    <div class="ticket-caption"><strong>1회 ${money(b.price)}원</strong><span>${left} / ${b.prizes.length}장 ${I("right", 16)}</span></div></a>`;
+    <div class="ticket-caption"><strong>1회 ${money(b.price)}원</strong><span>${left} / ${b.prizes.length}장 ${I("right", 16)}</span></div></article>`;
    })
    .join(
      "",
@@ -2242,7 +2313,7 @@ function boardDetail(b) {
   const controls = b.closed
     ? "마감"
     : own
-      ? `<div class="host-queue">${pending.map((t) => `<div><strong>${esc(t.senderName)}</strong>${ticketButton("거절", "declined", b.id, t.id)}${b.available ? ticketButton("승인", "accepted", b.id, t.id) : "예약 완료"}</div>`).join("")}
+      ? `<div class="host-queue">${pending.map((t) => `<div>${profileButton(t.sender,t.senderName)}${ticketButton("거절", "declined", b.id, t.id)}${b.available ? ticketButton("승인", "accepted", b.id, t.id) : "예약 완료"}</div>`).join("")}
     ${waiting ? `승인된 표 ${waiting}장` : ticketButton("뽑기 마감", "close", b.id)}</div>`
       : active
         ? `<strong>${ready ? "한 장 골라 주세요" : "승인 대기 중"}</strong>${ticketButton("신청 취소", "cancelled", b.id, active.id)}`
@@ -2257,7 +2328,7 @@ function boardDetail(b) {
           : "예약 완료";
   return `<section class="draw-detail">
     <div class="draw-tools">${ib("뽑기판 목록", "open-boards", "right")}<strong>1회 ${money(b.price)}원</strong>
-    ${sampling() ? btn(guest ? "방장으로 보기" : "참여자로 보기", "board-role", "btn small", "", `data-id="${b.id}"`) : `<span>${esc(b.ownerName)}</span>`}${ib("새로고침", "board-refresh", "refresh")}</div>
+    ${sampling() ? btn(guest ? "방장으로 보기" : "참여자로 보기", "board-role", "btn small", "", `data-id="${b.id}"`) : profileButton(b.owner,b.ownerName)}${ib("새로고침", "board-refresh", "refresh")}</div>
     ${topPrize(b.prizes[0])}
     <div class="draw-layout"><div>
     <div class="paper-board">
@@ -2284,7 +2355,7 @@ function boardDetail(b) {
           group.length > 1
             ? left + " / " + group.length
             : !left && own && wins.length
-              ? esc(wins[0].senderName) + " 당첨"
+              ? profileButton(wins[0].sender,wins[0].senderName) + " 당첨"
               : "";
         return `<div class="${left ? "" : "claimed"}">${gradeIcon(p.grade)}<img src="${p.photo}" loading="lazy" alt=""><span>${prizeTitle(p)}${p.label && p.label!==p.name?`<small class="original-prize">${esc(p.name)}</small>`:""}</span>${mine ? "<b>내 당첨</b>" : ""}${status ? `<strong>${status}</strong>` : ""}${!left && !mine && !status ? "<b>당첨</b>" : ""}</div>`;
       })

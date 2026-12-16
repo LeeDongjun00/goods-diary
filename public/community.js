@@ -93,6 +93,7 @@ export function community({
   onlineHome,
   user,
   current,
+  profileButton,
   openNews,
   returnToNews,
 }) {
@@ -161,10 +162,11 @@ export function community({
   }
   function identity(p) {
     const room = onDevice && neighbors.find((r) => r.user.id === p.owner);
-    const avatar = room
+    const src = (mine(p) && user()?.avatar) || p.ownerAvatar;
+    const avatar = src ? `<img class="neighbor-avatar" src="${esc(src)}" alt="">` : room
       ? `<img class="neighbor-avatar" src="${room.items[room.user.pick].photo}" alt="">`
       : `<i class="hue-${p.ownerName.codePointAt(0) % 4}">${esc(Array.from(p.ownerName)[0])}</i>`;
-    return `<div class="hub-by">${avatar}<strong>${esc(p.ownerName)}</strong><time>${when(p.created)}</time></div>`;
+    return `<div class="hub-by">${profileButton(p.owner,p.ownerName,avatar)}<time>${when(p.created)}</time></div>`;
   }
   function meta(p) {
     const count =
@@ -216,7 +218,7 @@ export function community({
       <section class="news-post"><h1>${esc(headline(p))}</h1>${identity(p)}
       <p class="news-body">${esc(p.body)}</p>${photo(p, true)}</section>
       <section class="news-comments"><h2>댓글 <b>${comments.length}</b></h2>
-      ${comments.map((c) => `<div class="news-comment"><strong>${esc(c.name)}</strong><time>${when(c.created)}</time><p>${esc(c.message)}</p></div>`).join("") || '<p class="news-first">첫 댓글을 남겨 보세요.</p>'}
+      ${comments.map((c) => `<div class="news-comment">${profileButton(c.author,c.name)}<time>${when(c.created)}</time><p>${esc(c.message)}</p></div>`).join("") || '<p class="news-first">첫 댓글을 남겨 보세요.</p>'}
       <form data-hub-form="comment" data-id="${p.id}">
         <label for="comment-body">${onDevice ? "이 기기에만 저장되는 댓글" : "공개 댓글"}</label>
         <div><textarea id="comment-body" name="message" rows="2" required maxlength="600" placeholder="댓글을 입력해 주세요"></textarea>
@@ -236,6 +238,7 @@ export function community({
         <div class="hub-copy">${kind === "flash" ? timer(p) : ""}<p>${esc(p.body)}</p></div></button>
         <footer>${identity(p)}${join(p)}</footer></article>`;
     }
+    const cardOpen = `<button type="button" class="card-action" data-act="hub-detail" data-id="${p.id}" aria-label="${esc(heading)} 상세"></button><div class="hub-open">`;
     if (trade()) {
       const offers = p.offers || [];
       const pending = offers.filter((t) => t.status === "pending").length;
@@ -252,15 +255,15 @@ export function community({
             ? status[offers.at(-1).status]
             : label();
       return `<article class="hub-card listing">
-        ${open}<div class="listing-photo">${photo(p)}<span class="hub-tag">${badge}</span></div>
+        ${cardOpen}<div class="listing-photo">${photo(p)}<span class="hub-tag">${badge}</span></div>
         <div class="hub-copy"><h3>${esc(p.title)}</h3><strong class="hub-price">${price(p)}</strong>
-        ${kind === "swap" ? `<p>${esc(p.body)}</p>` : ""}${meta(p)}${identity(p)}</div></button></article>`;
+        ${kind === "swap" ? `<p>${esc(p.body)}</p>` : ""}${meta(p)}${identity(p)}</div></div></article>`;
     }
-    return `<article class="hub-card news-row">${open}${photo(p)}
+    return `<article class="hub-card news-row">${cardOpen}${photo(p)}
       <div class="news-summary"><h3>${esc(heading)}</h3>
-      <div class="news-by"><strong>${esc(p.ownerName)}</strong><time>${when(p.created)}</time>
+      <div class="news-by">${profileButton(p.owner,p.ownerName)}<time>${when(p.created)}</time>
         <span aria-label="댓글 ${p.comments?.length ?? 0}개">${icon("comment", 15)} ${p.comments?.length ?? 0}</span>
-      </div>${p.body.trim()===heading?"":`<p>${esc(p.body)}</p>`}</div></button></article>`;
+      </div>${p.body.trim()===heading?"":`<p>${esc(p.body)}</p>`}</div></div></article>`;
   }
   function visible(p) {
     return (
@@ -328,14 +331,14 @@ export function community({
     if (kind === "club") {
       if (!p.joined && !mine(p))
         return '<p class="hub-notice">가입하면 멤버 전용 글을 볼 수 있어요.</p>';
-      return `<h4>모임 게시판</h4>${(p.notes || []).map((n) => `<section class="hub-note"><b>${esc(n.name)}</b><time>${when(n.created)}</time><p>${esc(n.message)}</p></section>`).join("")}${messageForm(p, "note")}`;
+      return `<h4>모임 게시판</h4>${(p.notes || []).map((n) => `<section class="hub-note">${profileButton(n.author,n.name)}<time>${when(n.created)}</time><p>${esc(n.message)}</p></section>`).join("")}${messageForm(p, "note")}`;
     }
     if (!trade()) return "";
     const offers = p.offers || [];
     return `${offers.length ? `<h4>${mine(p) ? "받은" : "보낸"} 제안</h4>` : ""}${offers
       .map(
         (t) => `<section class="hub-note">
-    <b>${esc(t.name)}</b> · ${status[t.status]} <time>${when(t.created)}</time><p>${esc(t.message)}</p>
+    ${profileButton(t.sender,t.name)} · ${status[t.status]} <time>${when(t.created)}</time><p>${esc(t.message)}</p>
     ${
       t.status === "pending" && !closed(p)
         ? `<div class="actions">${(mine(p)
@@ -593,5 +596,9 @@ export function community({
   }
   setInterval(tick, 250);
   document.addEventListener("visibilitychange", tick);
-  return { active, kindFor, label, set, subnav, html, article, action, submit };
+  function resume(id) {
+    const post = get(id);
+    if (post) detail(post);
+  }
+  return { resume, active, kindFor, label, set, subnav, html, article, action, submit };
 }

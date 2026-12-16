@@ -16,8 +16,8 @@ android {
         applicationId 'com.leedongjun.mygoods'
         minSdk 26
         targetSdk 36
-        versionCode 18
-        versionName '0.8.0'
+        versionCode 20
+        versionName '0.8.2'
         manifestPlaceholders = [diaryLabel: "굿즈 다이어리"]
     }
 
@@ -31,6 +31,8 @@ android {
     }
 
     sourceSets.main.assets.srcDirs = ['../../public']
+    // Reuse the private debug sample bundle in the side-by-side test app.
+    sourceSets.preview.assets.srcDir 'src/debug/assets'
 }
 
 dependencies {

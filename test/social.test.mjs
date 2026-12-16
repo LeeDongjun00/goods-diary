@@ -84,7 +84,9 @@ test("가입 전용 대화, 정원 경쟁, 탈퇴·재가입, 마감·삭제 및
     assert.deepEqual(pub.notes, []);
   }
   await restart();
-  assert.equal((await list("club", a))[0].notes[0].message, "회원 전용");
+  const note=(await list("club", a))[0].notes[0];
+  assert.equal(note.message, "회원 전용");
+  assert.equal(note.author,(await call("me", member)).data.user.id);
   assert.equal((await edit(member, id, "leave")).status, 200);
   assert.deepEqual((await list("club", member))[0].notes, []);
   assert.equal((await edit(outsider, id, "join")).status, 200);
@@ -187,6 +189,7 @@ test("소식 댓글은 인증 후 작성하고 재시작과 삭제 시 소식에
  await restart();
  const [news]=await list("feed");
  assert.equal(news.comments.length,2);
+ assert.ok(news.comments.every(c=>c.author));
  assert.equal(news.comments.find(c=>c.message==="<태그>").name,"memo");
  assert.equal(news.photo,null);
  assert.equal((await call("social/"+id,other,"DELETE")).status,403);

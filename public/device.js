@@ -134,34 +134,53 @@ function seedSamples(tx) {
     });
 }
 
-const database = new Promise((resolve, reject) => {
-  const open = indexedDB.open(
-    sample ? "my-goods-sample" : "my-goods-device",
-    2,
-  );
-  open.onupgradeneeded = (event) => {
-    if (event.oldVersion === 0 && demoError && (sample || !localStorage.getItem('goods-sample'))) {
-      open.transaction.abort();
-      return;
-    }
-    const db = open.result;
-    if (!db.objectStoreNames.contains("goods"))
-      db.createObjectStore("goods", { keyPath: "id" });
-    if (!db.objectStoreNames.contains("settings"))
-      db.createObjectStore("settings");
-    db.createObjectStore("entries", { keyPath: "id" });
-    if (sample && event.oldVersion === 0) {
-      if (demo) seedDemo(open.transaction, demo);
-      else seedSamples(open.transaction);
-    }
-  };
-  open.onsuccess = () => {
-    demo = undefined;
-    open.result.onversionchange = () => open.result.close();
-    resolve(open.result);
-  };
-  open.onerror = () => reject(open.error);
-});
+function openDatabase(name) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(name, 2);
+    open.onupgradeneeded = (event) => {
+      if (event.oldVersion === 0 && demoError && (sample || !localStorage.getItem('goods-sample'))) {
+        open.transaction.abort();
+        return;
+      }
+      const db = open.result;
+      if (!db.objectStoreNames.contains("goods"))
+        db.createObjectStore("goods", { keyPath: "id" });
+      if (!db.objectStoreNames.contains("settings"))
+        db.createObjectStore("settings");
+      db.createObjectStore("entries", { keyPath: "id" });
+      if (sample && event.oldVersion === 0) {
+        if (demo) seedDemo(open.transaction, demo);
+        else seedSamples(open.transaction);
+      }
+    };
+    open.onsuccess = () => {
+      open.result.onversionchange = () => open.result.close();
+      resolve(open.result);
+    };
+    open.onerror = () => reject(open.error);
+  });
+}
+
+// A test APK without the pack may already have seeded the small starter
+// collection. Never replace its records or reset a previously edited pack.
+let hasStarter = false;
+async function openStorage() {
+  if (!sample) return openDatabase("my-goods-device");
+  const db = await openDatabase("my-goods-sample");
+  if (!demo) return db;
+  const boards = await new Promise((resolve,reject) => {
+    const read = db.transaction("settings").objectStore("settings").get("boards");
+    read.onsuccess = () => resolve(read.result ?? []);
+    read.onerror = () => reject(read.error);
+  });
+  if (boards.some(board => board.themed)) return db;
+  hasStarter = true;
+  if (localStorage.getItem("goods-sample-view") === "starter") return db;
+  db.close();
+  return openDatabase("my-goods-sample-fandom");
+}
+
+const database = openStorage().finally(() => { demo = undefined; });
 
 async function transaction(name, mode, fn) {
   const db = await database;
@@ -374,7 +393,7 @@ export async function deviceApi(path, method, data) {
           }
           function complete() {
             if (updating) store.put(profile,"profile");
-            finish({...profile, xp, level:levelFor(xp), props:props.result ?? [],
+            finish({...profile, xp, level:levelFor(xp), hasStarter, props:props.result ?? [],
               shelfRows:rows.result ?? 2, decor:decor.result ?? "plain"});
           }
           if (!profile.pickId) return complete();

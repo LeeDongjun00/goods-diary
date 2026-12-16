@@ -177,6 +177,21 @@ const assets = new Set(["cabinet", "card", "bunny", "pin"]);
 
 function preview({ exampleImage, ...post }, me, now) {
   const view = viewPost(post, me, now);
+  if (view.owner === me.id) view.ownerName = me.name;
+  // Old sample posts predate author IDs. Only use the built-in writers for seeded replies.
+  if (/^feed-text-[0-2]$/.test(post.id)) {
+    const authors = [[shop, duel], [flower], [wall]][Number(post.id.at(-1))];
+    authors.forEach((author,i) => {
+      const c = view.comments?.[i];
+      if (c && !c.author && c.name === author.name) c.author = author.id;
+    });
+  }
+  if (post.id.startsWith("club-demo-") && view.notes[0]?.name === post.ownerName)
+    view.notes[0].author ??= post.owner;
+  for (const entry of [...(view.comments || []), ...view.notes, ...view.offers]) {
+    if (!entry.author && !entry.sender) entry.author = me.id;
+    if ((entry.author || entry.sender) === me.id) entry.name = me.name;
+  }
   const figure = figures.get(exampleImage);
   if (figure) return { ...view, photo: figure.photo, photoFit: "contain" };
   if (assets.has(exampleImage)) view.photo = "/assets/" + exampleImage + ".jpg";
