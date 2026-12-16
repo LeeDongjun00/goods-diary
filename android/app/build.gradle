@@ -16,8 +16,18 @@ android {
         applicationId 'com.leedongjun.mygoods'
         minSdk 26
         targetSdk 36
-        versionCode 17
-        versionName '0.7.3'
+        versionCode 18
+        versionName '0.8.0'
+        manifestPlaceholders = [diaryLabel: "굿즈 다이어리"]
+    }
+
+    buildTypes {
+        preview {
+            initWith debug
+            applicationIdSuffix ".preview"
+            manifestPlaceholders = [diaryLabel: "굿즈 다이어리 테스트"]
+            matchingFallbacks = ['debug']
+        }
     }
 
     sourceSets.main.assets.srcDirs = ['../../public']

@@ -1145,3 +1145,48 @@ body:has(.news-page) #mobile-nav {
     font-size: 13px;
   }
 }
+
+/* Collector profile */
+.profile-top {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px;
+  border-radius: 20px;
+  background: linear-gradient(115deg,var(--tint),var(--paper));
+}
+.profile-top > div { flex:1; min-width:0; }
+.profile-top strong { font: 23px var(--display); color:var(--deep); }
+.profile-top div span { float:right; font-size:13px; font-weight:650; line-height:26px; }
+.profile-top progress { width:100%; display:block; height:9px; margin:6px 0 9px; border-radius:8px; overflow:hidden; border:none; }
+.profile-top progress::-webkit-progress-bar { background:#fff; }
+.profile-top progress::-webkit-progress-value { background:var(--accent); border-radius:8px; }
+.profile-top small {font-size:13px; font-weight:600; overflow-wrap:anywhere;}
+#profile-form .portrait-edit { position:relative;display:block; flex:none; width:76px; height:76px; cursor:pointer; }
+.portrait-edit img { object-fit:cover; width:100%; height:100%; border:3px solid white; border-radius:50%; background:white; }
+.portrait-edit span { position:absolute; right:-3px; bottom:-1px; display:grid; place-items:center; border-radius:50%; border:2px solid white; width:29px; height:29px; color:white; background:var(--accent); }
+.portrait-edit input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.portrait-edit:focus-within {outline:2px solid var(--accent);border-radius:50%}
+.reset-avatar { justify-self:start; margin-top:-10px; }
+.xp-help { font-size:14px; line-height:1.55; color:var(--muted); }
+.xp-help summary {color:var(--deep); font-weight:650;cursor:pointer;}
+.pick-row {display:flex;align-items:center;gap:10px;min-width:0}
+.pick-row .pick {flex:1;min-width:0;}
+.pick-row select {text-overflow:ellipsis;width:100%;}
+.pick-row img {width:46px;height:46px;object-fit:cover;border-radius:11px;background:var(--tint)}
+#profile-form {min-width:0;grid-template-columns:minmax(0,1fr);gap:14px}
+#profile-form label {min-width:0}
+#profile-form [hidden] {display:none}
+#profile-form textarea {min-height:70px}
+#profile-form .actions .text-btn {white-space:nowrap}
+.neighbor-intro > div {min-width:0;overflow-wrap:anywhere;}
+.neighbor-intro em,.neighbor-intro b {white-space:nowrap;}
+.neighbor-card p,.neighbor-visit p {overflow-wrap:anywhere}
+.neighbor-intro img,.my-profile img {object-fit:cover}
+@media(max-width:365px){
+  .profile-top {gap:12px;padding:12px}
+  #profile-form .portrait-edit {width:58px;height:58px}
+}
+
+
+.my-profile img {aspect-ratio:1;border-radius:50%}

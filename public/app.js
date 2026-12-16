@@ -1,3 +1,4 @@
+import { canUseShelf, shelfThemes, perLevel, perItem, perDisplay } from "./progress.js";
 import { gradeAt } from "./lottery.js";
 import { community } from "./community.js";
 import { prepareCutout, readPhoto, setPhotoMode } from "./photo.js";
@@ -275,7 +276,7 @@ function settings() {
   const sample = sampling();
   return `<section class="preferences">
     <button class="my-profile" data-act="profile">
-      <img src="/assets/headphone-cat.png" alt="">
+      <img src="${portrait(s.user)}" alt="">
       <span><strong>${esc(s.user?.name || "로그인")}</strong>
       <small>${s.user ? esc(s.user.roomName) + " · " + (s.user.public ? "공개" : "비공개") : "계정을 만들고 내 전시룸을 시작하세요"}</small></span>
       ${I("edit", 20)}
@@ -321,20 +322,20 @@ function stats(rows) {
 }
 function home() {
   const items = s.items;
-  const favorites = items.filter((g) => g.favorite);
+  const favorites = items.filter((g) => g.favorite).sort((a,b)=>Number(b.id===s.user?.pickId)-Number(a.id===s.user?.pickId));
   const badge = sampling()
     ? btn("샘플 종료", "switch-storage", "exit-sample")
     : s.user
       ? ""
       : '<span class="sample-tag">예시 컬렉션</span>';
-  const xp = sampling() ? 68 : 0;
+  const xp = (s.user?.xp ?? 0) % perLevel;
   const favRail = s.user
     ? `<section class="collector-card" aria-label="내 프로필과 최애 픽">
       <button class="collector-info" data-act="profile" aria-label="${esc(s.user.name)} 프로필">
-        <img src="/assets/headphone-cat.png" alt="">
+        <img src="${portrait(s.user)}" alt="">
         <strong>${esc(s.user.name)}</strong>
-        <span><b>Lv.${sampling() ? 7 : 1}</b> ${xp} / 100 XP</span>
-        <progress aria-label="경험치" value="${xp}" max="100"></progress>
+        <span><b>Lv.${s.user.level}</b> ${xp} / ${perLevel} XP</span>
+        <progress aria-label="경험치" value="${xp}" max="${perLevel}"></progress>
       </button>
       <section class="picks" aria-label="최애 바로가기"><button data-act="filter" data-val="즐겨찾기" class="pick-title">${I("heart", 17)} 최애 픽 ${I("right", 13)}</button><div>${favorites.length ? favorites.map((g) => `<button data-act="detail" data-id="${g.id}" aria-label="${esc(g.name)}"><img src="${g.photo}" alt="" loading="lazy"><span>${esc(g.name)}</span></button>`).join("") : "<small>하트를 눌러 최애를 담아 보세요</small>"}</div></section>
     </section>`
@@ -456,14 +457,7 @@ const themes = {
     ["dots", "도트"],
     ["sky", "소다 체크"],
   ],
-  room: [
-    ["milk", "밀크 화이트"],
-    ["maple", "내추럴 우드"],
-    ["oak", "오크 선반"],
-    ["flora", "로즈 가든"],
-    ["luna", "별빛 극장"],
-    ["palace", "골든 팔레스"],
-  ],
+  room: shelfThemes,
 };
 const names = { home: "홈 배너", page: "앱 배경", room: "전시룸" };
 let cache = {},
@@ -549,11 +543,11 @@ function decorate() {
 }
 function wallChoices(target) {
   if (target === "room") return themes.room.map(([key,name],index) => {
-    const level=index+1, locked=level>3;
+    const level=index+1, locked=!canUseShelf(key,s.user?.xp??0);
     return `<button type="button" data-act="${locked?"locked-theme":"preset"}" data-val="${key}" data-level="${level}"
-      aria-label="Lv.${level} ${name}${locked?" 잠김":""}">
+      aria-label="${level>3?`Lv.${level} `:""}${name}${locked?" 잠김":""}">
       <span class="wall ${key}">${locked?`<i>${I("lock",13)} 잠김</i>`:""}</span>
-      <span><b>Lv.${level}</b> ${name}</span></button>`;
+      <span>${level>3?`<b>Lv.${level}</b> `:""}${name}</span></button>`;
   }).join("");
   const presets = themes[target].map(([key, name]) => {
     const badge =
@@ -590,7 +584,7 @@ function showStyle(target) {
       .join("")}</div>
  <section class="wall-form${target === "home" ? " banner-form" : target==="room"?" room-form":""}">
  ${target==="room" && s.user ? `<label>전시룸 이름<input id="room-title" maxlength="44" required value="${esc(s.user.roomName)}"></label>
- ${!onDevice ? `<label class="toggle-row"><span><b>전시룸 공개</b><small>공개로 설정한 굿즈와 배치를 보여 줘요.</small></span><input type="checkbox" id="room-public" ${s.user.public?"checked":""}></label>`:""}`:""}
+ ${!onDevice ? `<label class="toggle-row"><span><b>전시룸 공개</b><small>프로필과 공개 굿즈, 전시 배치를 보여 줘요.</small></span><input type="checkbox" id="room-public" ${s.user.public?"checked":""}></label>`:""}`:""}
  ${target==="room"?'<strong>선반 테마</strong>':""}
  <div class="wall-preview ${target}"><div class="wall"></div>${target === "home" ? `<b>${esc(s.user?.roomName || "나의 작은 수집방")}</b>` : target === "page" ? "<b>내 굿즈</b>" : ""}</div>
  <div class="wall-choices">${wallChoices(target)}</div>
@@ -610,7 +604,10 @@ function showStyle(target) {
 }
 function refreshPreview() {
   paintWall($(".wall-preview .wall"), draft);
-  if (area==="room") $(".unlock-info").textContent="";
+  if (area==="room") {
+    $(".unlock-info").textContent="";
+    $('[data-act="save-wall"]').disabled=false;
+  }
   if (area === "home")
     $(".wall-upload strong").textContent =
       themes.home.find(([key]) => key === draft.theme)?.[1] || "내 사진";
@@ -682,7 +679,6 @@ async function saveWall() {
     if (target === "room" && s.user) {
       try {
         s.user = await api("profile", "PATCH", {
-          ...s.user,
           roomName, public: roomPublic,
           theme: value.theme==="photo" ? s.user.theme : value.theme,
         });
@@ -791,7 +787,7 @@ function room() {
       : btn("방 꾸미기", "edit-room", "btn primary", "edit");
   const controls = s.draft ? tools() : "";
   const rows = visit ? u.shelfRows ?? 2 : currentRows();
-  return `<section class="display-wrap">${visit && u.local ? `<div class="neighbor-visit">${neighborIntro(u,items)}<p>${esc(u.bio)}</p></div>` : ""}<div class="display-bar">
+  return `<section class="display-wrap">${visit ? `<div class="neighbor-visit">${neighborIntro(u,items)}${u.bio?`<p>${esc(u.bio)}</p>`:""}</div>` : ""}<div class="display-bar">
     <div class="room-meta"><strong>${esc(u.roomName)}</strong><span>${I(u.public ? "globe" : "lock", 14)} ${visit ? esc(u.name) : u.public ? "공개" : "비공개"} · 전시 ${shown.length}개</span></div>
     <div class="room-actions">${visit ? action : (s.draft ? btn("자동 정렬", "arrange", "btn small", "grid") : "") + action}</div>
     </div><div class="shelf-window"><div class="stage ${u.theme} ${s.draft ? "editing" : ""}" id="stage" ${stageSize(visit ? u.shelfRows : currentRows())}><div class="wall ${u.theme}"></div>${furnishings(u,rows,false)}${shown.map(g=>piece(g,rows)).join("")}${shown.length || s.draft || u.props?.length ? "" : visit ? '<span class="stage-empty">아직 전시한 굿즈가 없어요.</span>' : s.draft ? '<span class="stage-empty">아래에서 굿즈를 골라 주세요.</span>' : items.length ? btn("첫 굿즈 배치하기", "edit-room", "btn stage-empty", "plus") : btn("전시할 굿즈 등록", "add", "btn stage-empty", "plus")}</div>${s.draft ? "" : `<div class="zoom-controls" role="group" aria-label="선반 확대">
@@ -1085,12 +1081,12 @@ function roomCover(user, items, own = false) {
   </div>`;
 }
 function neighborIntro(user, items) {
-  const favorite = items[user.pick];
+  const favorite = user.local ? items[user.pick] : user.pick;
   return `<header class="neighbor-intro">
-    <img src="${favorite.photo}" alt="">
-    <div><strong>${esc(user.name)}</strong> <b>Lv.${user.level}</b>
-    <small>${I("heart", 13)} 최애 ${esc(favorite.name.replace(/ 피규어$/, ""))}</small></div>
-    <em>${I("box",14)} ${items.length}개</em>
+    <img src="${user.local ? favorite.photo : portrait(user)}" alt="">
+    <div><strong>${esc(user.name)}</strong> <b>Lv.${user.level||1}</b>
+    ${favorite?`<small>${I("heart", 13)} 최애 ${esc(favorite.name)}</small>`:""}</div>
+    <em>${I("box",14)} ${user.count??items.length}개</em>
   </header>`;
 }
 
@@ -1099,7 +1095,7 @@ function neighborCard(user) {
     ${neighborIntro(user,user.pieces)}
     ${roomCover(user,user.pieces)}
     <footer><h2>${esc(user.roomName)} ${I("right",16)}</h2>
-    <p>${esc(user.bio)}</p></footer></a>`;
+    ${user.bio?`<p>${esc(user.bio)}</p>`:""}</footer></a>`;
 }
 
 function explore() {
@@ -1125,11 +1121,7 @@ function explore() {
  <button role="switch" aria-checked="${demoSocial}" data-act="demo-social">테스트 모드<i></i></button></div>
  ${demoSocial || !onDevice ? "" : connectPanel("explore")}
  <div class="rooms-grid">${rooms
-   .map(
-     (u) => demoSocial ? neighborCard(u) : `<a class="room-card" href="#visit/${u.id}">
- ${roomCover(u, u.pieces)}
- <div><small>${esc(u.name)}</small><h2>${esc(u.roomName)}</h2><span>${I("box", 15)} 소장 굿즈 ${u.count}개 ${I("right", 16)}</span></div></a>`,
-   )
+   .map(neighborCard)
    .join("")}</div>
  ${!rooms.length && !onDevice ? empty("room", "아직 공개된 전시룸이 없어요", "테스트 모드를 켜면 이웃의 방을 둘러볼 수 있어요.") : ""}`
   );
@@ -1214,29 +1206,81 @@ function authForm(register) {
     `<p class="form-intro">${register ? "계정을 만들면 사진과 전시룸을 여러 기기에서 열 수 있어요." : "이메일로 나의 컬렉션에 로그인하세요."}</p><form id="auth" data-register="${register}">${register ? '<p class="form-intro">가입 후 설정에서 이메일 소유 확인을 진행하세요. 새 계정의 공개·거래·뽑기에 필요합니다. 닉네임은 중복 사용할 수 없습니다.</p>' : ""}${register ? '<label>닉네임<input name="name" required maxlength="24" autocomplete="nickname" placeholder="전시룸에서 사용할 이름"></label>' : ""}<label>이메일<input type="email" name="email" required maxlength="254" autocomplete="email" placeholder="you@example.com"></label><label>비밀번호<input type="password" name="password" required maxlength="128" ${register ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"'} placeholder="${register ? "8자 이상 입력" : "비밀번호 입력"}"></label><p class="form-error" role="alert"></p><button class="btn primary wide">${register ? "계정 만들기" : "로그인"}</button></form><div class="switch-auth">${register ? "이미 계정이 있나요?" : "처음 방문하셨나요?"} ${btn(register ? "로그인" : "회원가입", register ? "auth-login" : "auth-register", "text-btn")}</div>`,
   );
 }
-function profile() {
-  if (!s.user) {
-    nextAfterAuth = null;
-    authForm(false);
-    return;
-  }
-  const u = s.user;
-  if (onDevice) {
-    modal(
-      "닉네임 변경",
-      `<form id="profile-form">
-      <div class="nickname-row"><label>닉네임<input name="name" value="${esc(u.name)}" maxlength="24" required></label>${ib("닫기","close","x")}</div>
-
-      <p class="form-intro">기기에 저장한 컬렉션은 비공개예요. 앱을 삭제하면 기기 보관함의 기록도 삭제됩니다.</p>
-      <p class="form-error" role="alert"></p><button class="btn primary">변경 저장</button></form>`,
-    );
-    return;
-  }
-  modal(
-    "프로필 설정",
-    `<form id="profile-form"><label>닉네임<input name="name" value="${esc(u.name)}" maxlength="24" required></label><p class="form-error" role="alert"></p><div class="actions">${btn("로그아웃", "logout", "text-btn")}<button class="btn primary">변경 저장</button></div></form>`,
-  );
+const defaultAvatar = "/assets/headphone-cat.png";
+function portrait(user) {
+  return esc(user?.avatar || defaultAvatar);
 }
+function progressText(user) {
+  const remaining = perLevel - user.xp % perLevel;
+  const next = shelfThemes.find(([key]) => !canUseShelf(key,user.xp));
+  return next ? `Lv.${shelfThemes.indexOf(next)+1} · ${next[1]}까지 ${(shelfThemes.indexOf(next)*perLevel-user.xp)} XP`
+    : `다음 레벨까지 ${remaining} XP`;
+}
+async function syncCollector(message) {
+  const before=s.user.level;
+  const {user}=await api("me").catch(()=>({user:null}));
+  if(!user || s.user?.id!==user.id) return message;
+  s.user=user;
+  if(user.level<=before) return message;
+  const theme=user.level>=4 && shelfThemes[user.level-1];
+  return `Lv.${user.level} 달성! ${theme ? theme[1]+" 선반을 열었어요." : "레벨이 올랐어요."}`;
+}
+function profile() {
+  const u=s.user;
+  if(!u) return authForm(false);
+  const eligible=s.items.filter(g=>onDevice || g.visible);
+  eligible.sort((a,b)=>Number(b.favorite)-Number(a.favorite));
+  const selected=eligible.find(g=>g.id===u.pickId);
+  modal("내 프로필",`<form id="profile-form">
+    <section class="profile-top">
+      <label class="portrait-edit"><img src="${portrait(u)}" alt="프로필"><span>${I("camera",16)}</span>
+        <input type="file" accept="image/*" aria-label="프로필 사진 변경"></label>
+      <div><strong>Lv.${u.level}</strong><span>${u.xp%perLevel} / ${perLevel} XP</span>
+        <progress aria-label="경험치" value="${u.xp%perLevel}" max="${perLevel}"></progress>
+        <small>${progressText(u)}</small></div>
+    </section>
+    <button type="button" class="text-btn reset-avatar" ${u.avatar?"":"hidden"}>기본 사진으로 변경</button>
+    <details class="xp-help"><summary>경험치는 어떻게 쌓이나요?</summary>
+      소장 굿즈 한 개당 ${perItem} XP, 전시 중인 굿즈 한 개당 ${perDisplay} XP를 더해요. 지금까지 가장 높았던 합계를 유지하고 ${perLevel} XP마다 레벨이 올라요.</details>
+    <label>닉네임<input name="name" maxlength="24" required value="${esc(u.name)}"></label>
+    <label>자기소개<textarea name="bio" maxlength="100" rows="2" placeholder="좋아하는 작품이나 수집 이야기를 들려주세요">${esc(u.bio||"")}</textarea></label>
+    <label>대표 최애<div class="pick-row"><img alt="" ${selected?'src="'+esc(selected.photo)+'"':"hidden"}>
+    ${pick("대표 최애",[["","선택 안 함"],...eligible.map(g=>[g.id,g.name+(g.series?" · "+g.series:"")])],u.pickId,'name="pickId"')}</div></label>
+    <p class="hint">${onDevice?"대표 최애는 최애 픽 맨 앞에 표시돼요. 기기 기록은 앱을 삭제하면 사라져요.":"전시룸을 공개하면 사진과 소개, 레벨, 대표 최애가 보여요. 공개 굿즈를 선택하면 최애 픽 맨 앞에 표시돼요."}</p>
+    <p class="form-error" role="alert"></p><div class="actions">${onDevice?"":btn("로그아웃","logout","text-btn")}<button type="submit" class="btn primary wide">변경 저장</button></div></form>`);
+  const f=$("#profile-form"), input=f.querySelector('[type=file]'), reset=f.querySelector(".reset-avatar");
+  const img=f.querySelector(".portrait-edit img"),save=f.querySelector("[type=submit]");
+  f.elements.pickId.onchange=()=>{
+    const item=eligible.find(g=>g.id===f.elements.pickId.value);
+    const thumb=f.querySelector(".pick-row img");
+    thumb.hidden=!item;
+    if(item) thumb.src=item.photo;
+  };
+  reset.onclick=()=>{img.src=defaultAvatar;f.avatarChange=null;reset.hidden=true};
+  input.onchange=async()=>{
+    const file=input.files[0];
+    if(!file)return;
+    input.value="";
+    input.disabled=save.disabled=reset.disabled=true;
+    const err=f.querySelector(".form-error");
+    err.textContent="";
+    try {
+      const bitmap=await createImageBitmap(file);
+      const side=Math.min(bitmap.width,bitmap.height);
+      const canvas=document.createElement("canvas");
+      canvas.width=canvas.height=320;
+      const ctx=canvas.getContext("2d");
+      ctx.fillStyle="#fff";
+      ctx.fillRect(0,0,320,320);
+      ctx.drawImage(bitmap,(bitmap.width-side)/2,(bitmap.height-side)/2,side,side,0,0,320,320);
+      bitmap.close();
+      img.src=f.avatarChange=canvas.toDataURL("image/jpeg",.88);
+      reset.hidden=false;
+    }catch{err.textContent="사진을 읽지 못했어요. 다른 사진을 선택해 주세요."}
+    finally{input.disabled=save.disabled=reset.disabled=false}
+  };
+}
+
 const today = () => {
   const now = new Date();
   return new Date(now - now.getTimezoneOffset() * 60000)
@@ -1533,10 +1577,11 @@ async function action(a, el) {
       if ($(".wall-preview .wall").classList.contains(val)) return refreshPreview();
       $(".adjust").hidden=true;
       paintWall($(".wall-preview .wall"), {theme:val});
-      $(".unlock-info").textContent=`Lv.${el.dataset.level}에 도달하면 해금됩니다. 다시 누르면 미리보기가 닫혀요.`;
+      $('[data-act="save-wall"]').disabled=true;
+      $(".unlock-info").textContent=`Lv.${el.dataset.level}까지 ${(Number(el.dataset.level)-1)*perLevel-(s.user?.xp??0)} XP 남았어요. 다시 누르면 미리보기가 닫혀요.`;
       return;
     case "preset":
-      if (area==="room" && !themes.room.slice(0,3).some(([key])=>key===val))return;
+      if (area==="room" && !canUseShelf(val,s.user?.xp??0))return;
       draft = { theme: val };
       refreshPreview();
       return;
@@ -1558,9 +1603,10 @@ async function action(a, el) {
       if (!item.placement && !placement) throw new Error("방 꾸미기에서 선반을 추가해 주세요.");
       await api("layout", "PUT", { placements: [{ id, placement }] });
       item.placement = placement;
+      const notice=await syncCollector(placement ? "내 전시룸에 올렸어요." : "전시룸에서 내렸어요.");
       close();
       render();
-      toast(placement ? "내 전시룸에 올렸어요." : "전시룸에서 내렸어요.");
+      toast(notice);
       return;
     }
     case "swing":
@@ -1705,6 +1751,7 @@ async function action(a, el) {
         const favorite = !g.favorite;
         await api("goods/" + id, "PATCH", { favorite });
         g.favorite = favorite;
+        if (!favorite && s.user.pickId===id) s.user.pickId="";
         render();
         toast(favorite ? "최애 픽에 추가했어요." : "최애 픽에서 뺐어요.");
         return;
@@ -1745,6 +1792,7 @@ async function action(a, el) {
       return;
     case "delete-now":
       await api("goods/" + id, "DELETE");
+      if(s.user.pickId===id) s.user.pickId="";
       await personal();
       s.filter = "전체";
       s.series = "";
@@ -1768,7 +1816,7 @@ async function action(a, el) {
       s.selected = null;
       render();
       return;
-    case "save-layout":
+    case "save-layout": {
       for (const g of s.draft)
         if(g.placement) g.placement=snap(g,s.draftRows);
       await api("layout", "PUT", {
@@ -1777,12 +1825,14 @@ async function action(a, el) {
         placements: s.draft.map(({ id, placement }) => ({ id, placement })),
       });
       Object.assign(s.user,{shelfRows:s.draftRows,props:s.draftProps,decor:s.draftDecor});
+      const notice=await syncCollector("전시 배치를 저장했어요.");
       await personal();
       s.draft = null;
       s.selected = null;
       render();
-      toast("전시 배치를 저장했어요.");
+      toast(notice);
       return;
+    }
     case "place":
     case "select-art":
       selectArt(id);
@@ -1917,6 +1967,7 @@ document.addEventListener("submit", async (e) => {
       if (f.dataset.purchase) b.purchaseId = f.dataset.purchase;
       if (!id && !b.photo) throw new Error("저장할 굿즈 사진을 선택해 주세요.");
       await api(id ? "goods/" + id : "goods", id ? "PUT" : "POST", b);
+      const notice=await syncCollector(id ? "변경 내용을 저장했어요." : "컬렉션에 굿즈를 등록했어요.");
       if (s.page === "ledger" && s.month !== "all")
         s.month = b.date.slice(0, 7);
       await personal();
@@ -1932,14 +1983,14 @@ document.addEventListener("submit", async (e) => {
         s.selected = null;
       }
       render();
-      toast(id ? "변경 내용을 저장했어요." : "컬렉션에 굿즈를 등록했어요.");
+      toast(notice);
     } else if (f.id === "profile-form") {
+      if(f.querySelector("[type=file]").disabled) throw Error("사진을 처리하고 있어요.");
       s.user = await api("profile", "PATCH", {
-        ...b,
-        theme: s.user.theme,
-        roomName:s.user.roomName,
-        public:s.user.public,
+        ...b, avatar:f.avatarChange,
       });
+      const pinned=s.items.find(g=>g.id===s.user.pickId);
+      if(pinned) pinned.favorite=true;
       close();
       await route();
       toast("프로필을 저장했어요.");

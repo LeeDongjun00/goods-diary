@@ -1,3 +1,4 @@
+import { canUseShelf, score, levelFor } from "./public/progress.js";
 import http from "node:http";
 import { socialApi } from "./social-api.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -13,7 +14,7 @@ import { promisify } from "node:util";
 import { mkdirSync, createReadStream, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { categories, accessLabels, backdrops, displaySizes, roomDecor, validProps } from "./public/catalog.js";
+import { categories, accessLabels, displaySizes, roomDecor, validProps } from "./public/catalog.js";
 import {
   createBoard,
   updateBoard,
@@ -51,6 +52,7 @@ transaction(() => {
   for (const [table,col,initial] of [
     ["goods","visible",1], ["users","email_verified",0], ["users","needs_check",0],
     ["users", "shelfRows", 2],
+    ["users", "xp", 0], ["users","bio","''"], ["users","pickId","''"], ["users","avatarKey","''"],
     ["users", "props", "'[]'"],
     ["users", "decor", "'plain'"],
     ["goods", "displaySize", "'medium'"],
@@ -59,6 +61,14 @@ transaction(() => {
     if (!all("PRAGMA table_info(" + table + ")").some((field) => field.name === col))
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type} NOT NULL DEFAULT ${initial}`);
   }
+  db.exec("CREATE TABLE IF NOT EXISTS avatars(owner TEXT PRIMARY KEY REFERENCES users, photo BLOB NOT NULL)");
+  db.exec(`CREATE TRIGGER IF NOT EXISTS clear_hidden_pick AFTER UPDATE OF visible ON goods WHEN NEW.visible=0
+    BEGIN UPDATE users SET pickId='' WHERE id=NEW.owner AND pickId=NEW.id; END;
+    CREATE TRIGGER IF NOT EXISTS clear_unliked_pick AFTER UPDATE OF favorite ON goods WHEN NEW.favorite=0
+    BEGIN UPDATE users SET pickId='' WHERE id=NEW.owner AND pickId=NEW.id; END;
+    CREATE TRIGGER IF NOT EXISTS clear_deleted_pick AFTER DELETE ON goods
+    BEGIN UPDATE users SET pickId='' WHERE id=OLD.owner AND pickId=OLD.id; END;`);
+  for (const row of all("SELECT DISTINCT owner FROM goods")) recordScore(row.owner);
   run("DELETE FROM custom_categories WHERE name=?", "가챠");
   if (required)
     db.exec("UPDATE users SET needs_check=1,public=0 WHERE needs_check=2 AND email_verified=0");
@@ -76,7 +86,14 @@ function choice(v, opts) {
   if (!opts.includes(v)) fail(400, "선택 항목을 확인해 주세요.");
   return v;
 }
+function recordScore(owner) {
+  const {owned, shown} = one("SELECT COUNT(*) owned, COUNT(placement) shown FROM goods WHERE owner=?",owner);
+  run("UPDATE users SET xp=MAX(xp,?) WHERE id=?",score(owned,shown),owner);
+}
 const safeUser = (u) => ({
+  bio: u.bio, level: levelFor(u.xp),
+  avatar: u.avatarKey ? "/api/avatars/"+u.id+"?v="+u.avatarKey : "",
+  pick: u.pickId ? one("SELECT id,name FROM goods WHERE id=? AND owner=? AND visible=1",u.pickId,u.id) ?? null : null,
   id: u.id,
   name: u.name,
   roomName: u.roomName,
@@ -88,6 +105,7 @@ const safeUser = (u) => ({
 });
 const privateUser = (u) => ({
   ...safeUser(u),
+  xp: u.xp, pickId: u.pickId,
   email: u.email,
   emailVerified: !!u.email_verified,
   verificationRequired: u.needs_check === 1 && !u.email_verified,
@@ -325,7 +343,7 @@ async function api(req, res, url) {
   }
   if (p === "/api/rooms" && m === "GET")
     return all(
-      `SELECT u.id,u.name,u.roomName,u.theme,u.public,u.shelfRows,u.decor,u.props,COUNT(g.id) AS count,
+      `SELECT u.id,u.name,u.roomName,u.theme,u.public,u.shelfRows,u.decor,u.props,u.bio,u.xp,u.avatarKey,u.pickId,COUNT(g.id) AS count,
           json_group_array(json_object('id',g.id,'category',g.category,'displaySize',g.displaySize,'placement',json(g.placement),'cutout',substr(g.photo,1,4)=x'52494646'))
             FILTER (WHERE g.placement IS NOT NULL) AS pieces
         FROM users u LEFT JOIN goods g ON g.owner=u.id AND g.visible=1
@@ -339,6 +357,13 @@ async function api(req, res, url) {
     const r = one("SELECT * FROM users WHERE id=? AND public=1", p.slice(11));
     if (!r) fail(404, "공개된 방을 찾을 수 없습니다.");
     return { user: safeUser(r), items: items(r.id, false) };
+  }
+  if (p.startsWith("/api/avatars/") && m === "GET") {
+    const row = one("SELECT a.photo FROM avatars a JOIN users u ON u.id=a.owner WHERE a.owner=? AND (u.public=1 OR u.id=?)",p.slice(13),u?.id || "");
+    if (!row) fail(404,"프로필 사진을 찾을 수 없어요.");
+    res.writeHead(200, {"Content-Type":"image/jpeg"});
+    res.end(Buffer.from(row.photo));
+    return;
   }
   if (p.startsWith("/api/photos/") && m === "GET") {
     const g = one(
@@ -514,19 +539,36 @@ async function api(req, res, url) {
   }
   if (p === "/api/profile" && m === "PATCH") {
     const b = await body(req);
-    if (typeof b.public !== "boolean") fail(400, "공개 설정을 확인해 주세요.");
-    if (b.public && privateUser(u).verificationRequired)
+    const user = current(req);
+    if (!user) fail(401,"다시 로그인해 주세요.");
+    const isPublic = b.public === undefined ? !!user.public : b.public;
+    if (typeof isPublic !== "boolean") fail(400,"공개 설정을 확인해 주세요.");
+    if (isPublic && privateUser(user).verificationRequired)
       fail(403, "설정에서 이메일을 먼저 확인해 주세요.");
-    run(
-      "UPDATE users SET name=?,roomName=?,public=?,theme=? WHERE id=?",
-      nickname(b.name, u),
-      str(b.roomName, 44, true),
-      +b.public,
-      choice(b.theme, Object.keys(backdrops)),
-      u.id,
-    );
-    if (!b.public)
-      run("UPDATE requests SET status='declined' WHERE status='pending' AND item IN (SELECT id FROM goods WHERE owner=?)", u.id);
+    const theme = b.theme === undefined ? user.theme : b.theme;
+    if (!canUseShelf(theme,user.xp)) fail(400,"아직 사용할 수 없는 선반이에요.");
+    const pickId = b.pickId === undefined ? user.pickId : str(b.pickId,80);
+    if (pickId && !one("SELECT id FROM goods WHERE id=? AND owner=? AND visible=1",pickId,user.id))
+      fail(400,"내 공개 굿즈에서 대표 최애를 선택해 주세요.");
+    transaction(() => {
+      if (pickId) run("UPDATE goods SET favorite=1 WHERE owner=? AND id=?",user.id,pickId);
+      let key = user.avatarKey;
+      if (b.avatar === null) {
+        run("DELETE FROM avatars WHERE owner=?",user.id);
+        key = "";
+      } else if (b.avatar !== undefined && b.avatar !== safeUser(user).avatar) {
+        const bytes = photo(b.avatar);
+        if (bytes.length > 200000 || isWebp(bytes)) fail(400,"프로필 사진을 다시 선택해 주세요.");
+        run("INSERT OR REPLACE INTO avatars(owner,photo) VALUES(?,?)", user.id,bytes);
+        key = randomUUID();
+      }
+      run("UPDATE users SET name=?,roomName=?,public=?,theme=?,bio=?,pickId=?,avatarKey=? WHERE id=?",
+        b.name === undefined ? user.name : nickname(b.name,user),
+        b.roomName === undefined ? user.roomName : str(b.roomName,44,true),
+        +isPublic, theme, b.bio === undefined ? user.bio : str(b.bio,100),pickId,key,user.id);
+      if (!isPublic)
+        run("UPDATE requests SET status='declined' WHERE status='pending' AND item IN (SELECT id FROM goods WHERE owner=?)",user.id);
+    });
     return privateUser(one("SELECT * FROM users WHERE id=?", u.id));
   }
   if (p === "/api/layout" && m === "PUT") {
@@ -558,6 +600,7 @@ async function api(req, res, url) {
         )
           fail(409, "컬렉션이 변경되었습니다. 새로고침해 주세요.");
       }
+      recordScore(u.id);
     });
     return {};
   }
@@ -626,6 +669,7 @@ async function api(req, res, url) {
           key,
           u.id,
         );
+        recordScore(u.id);
       });
     return { id: key };
   }
