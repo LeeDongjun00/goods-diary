@@ -228,7 +228,13 @@ test("계정 간 공개 전시, 권한, 사진, 구매·교환 신청과 영구 
         .status,
       200,
     );
-    assert.equal((await call("requests", b.cookie)).data[0].status, state);
+    const latest = (await call("requests", b.cookie)).data[0];
+    assert.equal(latest.status, state);
+    if (state === "accepted") {
+      assert.ok(latest.tradeId);
+      assert.equal((await call("requests", b.cookie, "POST", payload)).status, 409);
+      assert.equal((await call("trades/" + latest.tradeId, b.cookie, "PATCH", { action: "cancel" })).status, 200);
+    }
   }
   await call("requests", b.cookie, "POST", {
     item: id,
@@ -483,8 +489,8 @@ test("이메일 검증 전후 권한과 전송 실패·재사용·시도 횟수,
   assert.equal((await call("me", b.cookie)).data.user.verificationRequired, true);
 });
 
-test("운영 환경에서 발송 설정이 없으면 인증 우회 불가", async (t) => {
-  const { call } = await fixture(t, { NODE_ENV: "production" });
+test("개발 환경에서 발송 설정이 없으면 인증 우회 불가", async (t) => {
+  const { call } = await fixture(t, { NODE_ENV: "development" });
   const a = await call("register", "", "POST", credentials("새 계정", "new"));
   assert.equal(a.data.verificationRequired, true);
   assert.equal((await call("verification/send", a.cookie, "POST", {})).status, 503);

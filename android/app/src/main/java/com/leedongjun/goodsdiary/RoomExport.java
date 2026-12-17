@@ -72,7 +72,7 @@ final class RoomExport {
     }
 
     private String fileName() {
-        return "goods-diary-" + System.currentTimeMillis() + ".jpg";
+        return "moayo-" + System.currentTimeMillis() + ".jpg";
     }
 
     boolean handleResult(int request, int result, Intent intent) {
@@ -108,7 +108,7 @@ final class RoomExport {
                 if (Build.VERSION.SDK_INT >= 29) {
                     fields.put(MediaStore.Images.Media.DISPLAY_NAME, fileName());
                     fields.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-                    fields.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Goods Diary");
+                    fields.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Moayo");
                     fields.put(MediaStore.Images.Media.IS_PENDING, 1);
                     target = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, fields);
                 }

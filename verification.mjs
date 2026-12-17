@@ -1,10 +1,16 @@
 import { randomInt, randomBytes, createHmac, timingSafeEqual } from "node:crypto";
 
 const endpoint = process.env.GOODS_MAIL_URL;
-export const required = Boolean(
-  endpoint || process.env.GOODS_REQUIRE_VERIFICATION !== "0" ||
-  process.env.NODE_ENV === "production",
-);
+export const required = !(process.env.NODE_ENV === "test" && !endpoint &&
+  process.env.GOODS_REQUIRE_VERIFICATION === "0" &&
+  ["127.0.0.1","::1"].includes(process.env.HOST || "127.0.0.1"));
+
+if (process.env.NODE_ENV === "production") {
+  const url = URL.parse(endpoint);
+  if (url?.protocol !== "https:" || url.username || url.password ||
+      !process.env.GOODS_MAIL_FROM?.trim() || !process.env.GOODS_MAIL_TOKEN?.trim())
+    throw new Error("운영 메일 설정이 필요합니다. GOODS_MAIL_URL (HTTPS), GOODS_MAIL_FROM, GOODS_MAIL_TOKEN");
+}
 
 export function verification(db, fail) {
   const key = randomBytes(32);
@@ -36,7 +42,7 @@ export function verification(db, fail) {
       const response = await fetch(url, {
         method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(10000),
         body: JSON.stringify({
-          to: user.email, subject: "굿즈 다이어리 이메일 확인",
+          from: process.env.GOODS_MAIL_FROM, to: user.email, subject: "뭐아요 이메일 확인",
           text: "인증번호 " + code + "를 10분 이내에 입력해 주세요.",
         }),
       });

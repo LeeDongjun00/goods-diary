@@ -4,7 +4,7 @@ function check(valid, message, status = 400) {
   if (!valid) throw Object.assign(new Error(message), { status });
 }
 
-function field(value, limit, label, required = false) {
+export function field(value, limit, label, required = false) {
   if (value == null && !required) return "";
   check(typeof value === "string" && value.trim().length <= limit,
     label + " 항목은 " + limit + "자까지 입력할 수 있어요.");
@@ -12,7 +12,7 @@ function field(value, limit, label, required = false) {
   return value.trim();
 }
 
-function jpeg(photo) {
+export function jpeg(photo) {
   if (photo == null || photo === "") return null;
   const prefix = "data:image/jpeg;base64,";
   check(typeof photo === "string" && photo.startsWith(prefix), "JPEG 사진을 선택해 주세요.");
