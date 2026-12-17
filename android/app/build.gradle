@@ -2,7 +2,13 @@ plugins {
     id 'com.android.application'
 }
 
+def serviceOrigin = providers.gradleProperty('moayoOrigin').getOrElse('http://127.0.0.1:3218')
+if (!(serviceOrigin == 'http://127.0.0.1:3218' || serviceOrigin ==~ /https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?/)) {
+    throw new GradleException("moayoOrigin must be an HTTPS origin without path")
+}
+
 android {
+    buildFeatures { buildConfig true }
     namespace 'com.leedongjun.goodsdiary'
     compileSdk 36
     buildToolsVersion '36.0.0'
@@ -13,19 +19,20 @@ android {
     }
 
     defaultConfig {
+        buildConfigField 'String', 'SERVICE_ORIGIN', '"' + serviceOrigin + '"'
         applicationId 'com.leedongjun.mygoods'
         minSdk 26
         targetSdk 36
-        versionCode 20
-        versionName '0.8.2'
-        manifestPlaceholders = [diaryLabel: "굿즈 다이어리"]
+        versionCode 22
+        versionName '0.10.0'
+        manifestPlaceholders = [diaryLabel: "뭐아요"]
     }
 
     buildTypes {
         preview {
             initWith debug
             applicationIdSuffix ".preview"
-            manifestPlaceholders = [diaryLabel: "굿즈 다이어리 테스트"]
+            manifestPlaceholders = [diaryLabel: "뭐아요 테스트"]
             matchingFallbacks = ['debug']
         }
     }
@@ -33,6 +40,14 @@ android {
     sourceSets.main.assets.srcDirs = ['../../public']
     // Reuse the private debug sample bundle in the side-by-side test app.
     sourceSets.preview.assets.srcDir 'src/debug/assets'
+}
+
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    doFirst {
+        if (!serviceOrigin.startsWith("https://")) {
+            throw new GradleException("Release builds require -PmoayoOrigin=https://your-domain")
+        }
+    }
 }
 
 dependencies {

@@ -1,6 +1,6 @@
 <resources>
     <style name="BaseAppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#FFF9FC</item>
+        <item name="android:windowBackground">@drawable/bee_splash</item>
         <item name="android:colorAccent">#D53568</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">#FFF9FC</item>

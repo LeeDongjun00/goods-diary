@@ -1,0 +1,7 @@
+<resources>
+    <style name="AppTheme" parent="BaseAppTheme">
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowSplashScreenBackground">@color/bee_black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/bee_layer</item>
+    </style>
+</resources>

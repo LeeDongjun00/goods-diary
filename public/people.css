@@ -1,0 +1,19 @@
+.people {display:grid; gap:14px; overflow-wrap:anywhere; padding:8px 0 34px; min-width:0}
+.people nav,.person-line,#people-search,.people .actions {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.people nav {justify-content:space-between;font-weight:700;color:var(--accent);padding:8px}
+.people a {color:inherit;text-decoration:none}
+.people section,.people>details {background:white;border:1px solid #eee4eb;border-radius:20px;padding:18px;box-shadow:0 5px 14px #502a3a06}
+.people h2,.people h3,.people p {margin:6px 0 10px}
+.people p,.people small {color:#756471;font-size:14px;line-height:1.65}
+.people h3 {font-size:16px}
+.people #people-search input {flex:1;min-width:130px}
+.people .person-line {text-align:left;min-height:46px;border-bottom:1px solid #f3eef2;font-size:15px;font-weight:600}
+.person-line span {margin-left:auto;color:var(--accent)}
+.person-line img,.person-top>img {border-radius:50%;width:34px;height:34px;object-fit:cover}
+.people .person-top {text-align:center;background:linear-gradient(#fff4ec,white 65%)}
+.person-top>img {height:82px;width:82px;border:3px solid white}
+.person-top .actions {justify-content:center}
+.people summary {cursor:pointer;font-weight:bold;font-size:14px;padding:8px 0}
+.person-counts,.ops-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
+.ops-grid div {background:#fff5f6;border-radius:14px;padding:12px;font-size:13px}
+.ops-grid strong {display:block;font-size:22px;margin-top:4px;color:var(--accent)}

@@ -26,9 +26,25 @@ public final class MainActivity extends Activity {
     private static final String HOME = "https://" + HOST + "/";
     private static final int PICK_IMAGE = 42;
     private WebView app;
+    private final Bridge bridge = new Bridge(this);
+
+    boolean needsPermission(String data) {
+        return Build.VERSION.SDK_INT >= 33 && data.contains("kinds") && !data.contains("[]")
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    void askPermission() {
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},43);
+    }
+
+    @Override public void onRequestPermissionsResult(int request,String[] names,int[] results) {
+        super.onRequestPermissionsResult(request,names,results);
+        if (request == 43) bridge.permission(results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+    }
     private final RoomExport exports = new RoomExport(this);
     private ValueCallback<Uri[]> pending;
     private Uri cameraOutput;
+    private boolean multiple;
     private File picture;
 
     @Override public void onCreate(Bundle saved) {
@@ -57,6 +73,7 @@ public final class MainActivity extends Activity {
                 if (pending != null) pending.onReceiveValue(null);
                 pending = callback;
                 cameraOutput = null;
+                multiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
                 try {
                     Intent intent;
                     if (params.isCaptureEnabled()) {
@@ -81,6 +98,10 @@ public final class MainActivity extends Activity {
                         intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*");
                         intent.addCategory(Intent.CATEGORY_OPENABLE);
                     }
+                    if (multiple && cameraOutput == null) {
+                        if (Build.VERSION.SDK_INT >= 33) intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX,6);
+                        else intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+                    }
                     startActivityForResult(intent, PICK_IMAGE);
                 } catch (IOException | RuntimeException error) {
                     finishSelection(null);
@@ -93,7 +114,7 @@ public final class MainActivity extends Activity {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
         }
-        app.loadUrl(HOME);
+        app.loadUrl("alerts".equals(getIntent().getAction()) ? BuildConfig.SERVICE_ORIGIN+"/#requests" : HOME);
     }
 
     private void finishSelection(Uri selected) {
@@ -109,6 +130,18 @@ public final class MainActivity extends Activity {
         if (request != PICK_IMAGE || pending == null) return;
         Uri uri = null;
         if (result == RESULT_OK) {
+            if (multiple && cameraOutput == null && data != null && data.getClipData() != null && pending != null) {
+                ClipData selection = data.getClipData();
+                java.util.ArrayList<Uri> images = new java.util.ArrayList<>();
+                for (int i=0; i<selection.getItemCount() && i<7; i++) {
+                    Uri image = selection.getItemAt(i).getUri();
+                    if (image != null && "content".equals(image.getScheme())) images.add(image);
+                }
+                ValueCallback<Uri[]> callback = pending;
+                pending = null;
+                callback.onReceiveValue(images.toArray(new Uri[0]));
+                return;
+            }
             if (cameraOutput != null && picture.length() > 0) uri = cameraOutput;
             else if (data != null && data.getData() != null && "content".equals(data.getData().getScheme())) {
                 uri = data.getData();
@@ -122,7 +155,7 @@ public final class MainActivity extends Activity {
 
     private void handleBack() {
         app.evaluateJavascript("(()=>{const d=document.querySelector('dialog.studio[open]')||document.querySelector('dialog[open]');"
-                + "if(d){d.close();return true}return false})()", closed -> {
+                + "if(d){if(d.id!=='personal-sync'||!d.querySelector('button').disabled)d.close();return true}return false})()", closed -> {
             if ("true".equals(closed)) return;
             if (app.canGoBack()) app.goBack();
             else finish();
@@ -130,25 +163,40 @@ public final class MainActivity extends Activity {
     }
 
     private static boolean local(Uri uri) {
-        return "https".equals(uri.getScheme()) && HOST.equals(uri.getAuthority());
+        return "https".equals(uri.getScheme()) && HOST.equals(uri.getEncodedAuthority());
     }
 
     private static boolean server(Uri uri) {
-        return "http".equals(uri.getScheme()) && "127.0.0.1:3218".equals(uri.getAuthority());
+        Uri allowed = Uri.parse(BuildConfig.SERVICE_ORIGIN);
+        return allowed.getScheme().equals(uri.getScheme()) && allowed.getEncodedAuthority().equals(uri.getEncodedAuthority());
     }
 
     private class Client extends WebViewClient {
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+            bridge.close();
             exports.close();
         }
 
         @Override public void onPageFinished(WebView view, String url) {
             Uri uri = Uri.parse(url);
-            if ((local(uri) || server(uri)) && url.equals(view.getUrl())) exports.connect(view, uri);
+            if ((local(uri) || server(uri)) && url.equals(view.getUrl())) {
+                exports.connect(view, uri);
+                bridge.connect(view,local(uri));
+            }
         }
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            return !local(request.getUrl()) && !server(request.getUrl());
+            Uri link = request.getUrl();
+            if (request.isForMainFrame() && request.hasGesture() && "https".equals(link.getScheme())
+                    && java.util.Arrays.asList("map.naver.com","www.cjlogistics.com","www.hanjin.com","www.lottegl.com").contains(link.getEncodedAuthority())) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,link));
+                } catch (android.content.ActivityNotFoundException error) {
+                    Toast.makeText(MainActivity.this,"브라우저를 확인해 주세요.",Toast.LENGTH_SHORT).show();
+                }
+                return true;
+            }
+            return !local(link) && !server(link);
         }
 
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -159,6 +207,11 @@ public final class MainActivity extends Activity {
                 String file = path.equals("/") ? "index.html" : path.substring(1);
                 try {
                     InputStream content = getAssets().open(file);
+                    if (file.equals("native.js")) {
+                        String prefix = "window.moayoOrigin='" + BuildConfig.SERVICE_ORIGIN + "';\n";
+                        content = new java.io.SequenceInputStream(new ByteArrayInputStream(
+                                prefix.getBytes(java.nio.charset.StandardCharsets.UTF_8)),content);
+                    }
                     String extension = file.substring(file.lastIndexOf('.') + 1);
                     String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
                     if (extension.equals("js") || extension.equals("mjs")) type = "text/javascript";
@@ -187,6 +240,7 @@ public final class MainActivity extends Activity {
     @Override public void onDestroy() {
         finishSelection(null);
         exports.close();
+        bridge.destroy();
         app.destroy();
         super.onDestroy();
     }

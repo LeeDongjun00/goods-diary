@@ -296,7 +296,7 @@ async function save(canvas) {
   if (!blob) throw Error();
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = "goods-diary-"+Date.now()+".jpg";
+  link.download = "moayo-"+Date.now()+".jpg";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href),30000);
   return "이미지 다운로드를 시작했어요.";

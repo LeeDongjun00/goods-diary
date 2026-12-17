@@ -1,5 +1,7 @@
 import { canUseShelf, shelfThemes, perLevel, perItem, perDisplay } from "./progress.js";
 import { gradeAt } from "./lottery.js";
+import { people } from "./people.js";
+import { activity } from "./activity.js";
 import { community } from "./community.js";
 import { prepareCutout, readPhoto, setPhotoMode } from "./photo.js";
 import { moods, props, sizes, variable, shelfHeight, rowAt, anchored, snap, vacant, layers, lighting, swing, restOnShelf, trackMotion } from "./shelf.js";
@@ -17,7 +19,7 @@ let demoSocial =
   (localStorage.getItem("goods-social-demo") ?? (onDevice ? "on" : "off")) ===
   "on";
 const localHome = "https://appassets.androidplatform.net/";
-const onlineHome = "http://127.0.0.1:3218/";
+const onlineHome = onDevice ? (window.moayoOrigin || "http://127.0.0.1:3218") + "/" : location.origin + "/";
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) =>
@@ -86,13 +88,30 @@ let nextAfterAuth = null,
   publicItem = false;
 const me = () => s.user || demoUser;
 const activeItems = () => (s.page === "visit" ? s.visit?.items || [] : s.items);
-const counts = () =>
+const counts = () => onDevice ? pendingCount() : s.unread || 0;
+const pendingCount = () =>
   s.requests.filter((r) => r.owner === s.user?.id && r.status === "pending")
     .length;
+const waiting = new Map();
+async function mutationKey(path,method,data) {
+  const raw = JSON.stringify([s.user.id,path,method,data]);
+  if (!crypto.subtle) return raw;
+  const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw));
+  return "moayo-retry-"+Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
+}
+
 async function api(path, method = "GET", data) {
   if (onDevice) {
     const { deviceApi } = await import("./device.js");
     return deviceApi(path, method, data);
+  }
+  let key;
+  if (s.user && ["POST","PATCH"].includes(method) && ["social","requests","boards","trades","reports","people","chats","deals"].includes(path.split("/")[0])) {
+    key = await mutationKey(path,method,data);
+    const requestId = waiting.get(key) || (crypto.subtle && sessionStorage.getItem(key)) || newEntryKey();
+    waiting.set(key,requestId);
+    if (crypto.subtle) sessionStorage.setItem(key,requestId);
+    data = {...data,requestId};
   }
   const r = await fetch("/api/" + path, {
     method,
@@ -100,6 +119,10 @@ async function api(path, method = "GET", data) {
     body: data ? JSON.stringify(data) : undefined,
   });
   const b = await r.json();
+  if (key && r.status<500) {
+    waiting.delete(key);
+    if (crypto.subtle) sessionStorage.removeItem(key);
+  }
   if (!r.ok) throw new Error(b.error || "요청을 처리할 수 없습니다.");
   return b;
 }
@@ -110,14 +133,17 @@ async function personal() {
     s.items = demoItems;
     s.entries = [];
     s.requests = [];
+    s.unread = 0;
     return;
   }
-  const [ledger, requests, custom] = await Promise.all([
+  const [ledger, requests, custom, inbox] = await Promise.all([
     api("ledger"),
     api("requests"),
     api("categories"),
+    onDevice ? null : api("notifications?limit=1"),
   ]);
   categories = [...new Set([...builtIn, ...custom])];
+  s.unread = inbox?.unread || 0;
   s.items = ledger.items;
   s.entries = ledger.entries;
   s.requests = requests;
@@ -148,7 +174,7 @@ function profileButton(id, name, avatar = "") {
   const label = id && id === s.user?.id ? s.user.name : name;
   const content = avatar + "<strong>" + esc(label) + "</strong>";
   if (!id) return `<button type="button" class="profile-visit" data-act="unknown-profile">${content}</button>`;
-  return `<button type="button" class="profile-visit" data-act="visit-profile" data-id="${esc(id)}" aria-label="${esc(label)} 전시룸 보기">${content}</button>`;
+  return `<button type="button" class="profile-visit" data-act="visit-profile" data-id="${esc(id)}" aria-label="${esc(label)} ${onDevice?"전시룸":"프로필"} 보기">${content}</button>`;
 }
 
 // Only the sample storage has simulated draw participants without accounts.
@@ -166,13 +192,17 @@ function sampleParticipant(id) {
 }
 
 let roomOrigin;
-function visitProfile(id) {
+function discussionInput(post) {
+  return post ? $('#dialog[open] [data-hub-form="note"] textarea, #dialog[open] [data-hub-form="offer"] textarea')
+    : $('.news-comments [data-hub-form="comment"] textarea');
+}
+function visitProfile(id,person=false) {
   if (!id) return;
   const own = id === s.user?.id;
-  const target = own ? "#room" : "#visit/" + encodeURIComponent(id);
+  const target = person ? "#people/"+encodeURIComponent(id) : own ? "#room" : "#visit/" + encodeURIComponent(id);
   if (location.hash === target) return;
   const post = $("#dialog[open] .hub-detail")?.dataset.post;
-  const input = post ? $("#dialog textarea") : $(".news-comments textarea");
+  const input = discussionInput(post);
   roomOrigin = {hash:location.hash, post, draft:input?.value, y:window.scrollY,
     dialogY:$("#dialog").scrollTop, account:s.user?.id};
   history.pushState({profileVisit:true}, "", target);
@@ -188,13 +218,17 @@ function resumeAfterVisit() {
     social.resume(previous.post);
     $("#dialog").scrollTop = previous.dialogY;
   }
-  const input = previous.post ? $("#dialog[open] .hub-detail textarea") : $(".news-comments textarea");
+  const input = discussionInput(previous.post);
   if (input && previous.draft) input.value = previous.draft;
   window.scrollTo(0,previous.y);
 }
 
 
+const network = people({s,api,esc,btn,toast,modal,close,route,onDevice});
+const center = activity({report:network.report,profileButton,s,api,esc,btn,toast,modal,close,render,route,personal});
 const social = community({
+  tools:network.tools,report:network.report,
+  goods:()=>s.items,
   profileButton,
   api, esc, btn, icon:I, modal, close, toast, authNeeded, verificationDialog,
   openNews(id) {
@@ -215,7 +249,7 @@ async function route() {
   s.newsId = page === "news" ? id : "";
   s.boardId = page === "boards" ? id || "" : "";
   s.page =
-    ["groups","trade","boards","news"].includes(page)
+    (!onDevice && ["people","admin","reports"].includes(page)) || ["groups","trade","boards","news"].includes(page)
       ? page
       : page === "visit" && id
         ? "visit"
@@ -234,8 +268,14 @@ async function route() {
   s.selected = null;
   if ($("#dialog").open) close();
   try {
+    if (["people","admin","reports"].includes(s.page)) {
+      if (!s.user) { $("#content").innerHTML=empty("user","온라인 로그인이 필요해요.","",btn("로그인","login","btn primary")); chrome();return; }
+      await network.load(page,id);
+      if(seq!==sequence) return;
+    }
     if (social.active()) {
       const kind = social.kindFor(page,id);
+      if (!onDevice && page==="trade" && s.user) await personal();
       const data = await api("social/"+kind);
       if(seq!==sequence) return;
       social.set(kind,data);
@@ -266,9 +306,14 @@ async function route() {
       const rs = await api("requests");
       if (seq !== sequence) return;
       s.requests = rs;
+      if (!onDevice) await center.load();
+      if (seq!==sequence) return;
     }
     render();
     window.scrollTo(0, 0);
+    const target=location.hash.split("/")[2];
+    if (target && page==="requests") document.getElementById("activity-"+target)?.scrollIntoView({block:"center"});
+    if (target && ["groups","trade"].includes(page) && !roomOrigin?.post) await social.action("detail",{dataset:{id:target}});
     resumeAfterVisit();
   } catch (e) {
     if (seq === sequence) {
@@ -277,14 +322,14 @@ async function route() {
       $("#content").innerHTML = empty(
         "room",
         esc(e.message),
-        s.page === "visit" ? "비공개이거나 현재 볼 수 없는 전시룸이에요." : "공개된 전시룸 목록을 확인해 주세요.",
+        s.page === "visit" ? "비공개이거나 현재 볼 수 없는 전시룸이에요." : "접근 권한이나 연결 상태를 확인해 주세요.",
         history.state?.profileVisit ? btn("돌아가기","visit-back") : btn("전시룸 둘러보기", "explore"),
       );
     }
   }
 }
 const label = () =>
-  social.active() ? social.label() : s.page === "boards"
+  ["people","reports","admin"].includes(s.page) ? "커뮤니티" : social.active() ? social.label() : s.page === "boards"
     ? "도전 뽑기"
     : navs.find((n) => n[0] === s.page)?.[2] || "공개 전시룸";
 
@@ -351,7 +396,11 @@ function settings() {
         ${s.user && !onDevice ? (s.user.emailVerified
           ? '<p>이메일 인증 완료</p>'
           : row("user", "이메일 인증", "verify", s.user.verificationRequired ? "공개·거래 전 필요" : "선택")) : ""}
-        ${row("bell", "신청 알림", "requests", counts() ? counts() + "건" : "")}
+        ${onDevice && !sample ? row("box","개인 보관함 동기화","sync-personal") : ""}
+        ${!onDevice && s.user ? row("user","내 활동 · 프로필","my-activity")+row("globe","컬렉터 검색 · 차단 · 신고","network"):""}
+        ${!onDevice && s.user?.admin ? row("bell","운영자 대시보드","operations"):""}
+        ${android && !onDevice && s.user ? row("bell","기기 알림 설정","activity-settings") : ""}
+        ${row("bell", "알림 및 신청", "requests", counts() ? counts() + "건" : "")}
         ${
           onDevice
             ? row("globe", "온라인 로그인 · 회원가입", "connect") +
@@ -390,7 +439,7 @@ function home() {
         <span><b>Lv.${s.user.level}</b> ${xp} / ${perLevel} XP</span>
         <progress aria-label="경험치" value="${xp}" max="${perLevel}"></progress>
       </button>
-      <section class="picks" aria-label="최애 바로가기"><button data-act="filter" data-val="즐겨찾기" class="pick-title">${I("heart", 17)} 최애 픽 ${I("right", 13)}</button><div>${favorites.length ? favorites.map((g) => `<button data-act="detail" data-id="${g.id}" aria-label="${esc(g.name)}"><img src="${g.photo}" alt="" loading="lazy"><span>${esc(g.name)}</span></button>`).join("") : "<small>하트를 눌러 최애를 담아 보세요</small>"}</div></section>
+      <section class="picks" aria-label="최애 바로가기"><button data-act="filter" data-val="즐겨찾기" class="pick-title">${I("heart", 17)} 최애 픽 ${I("right", 13)}</button><div>${favorites.length ? favorites.map((g) => `<button data-act="detail" data-id="${g.id}" aria-label="${esc(g.name)}"><img src="${g.photo || "/assets/bee.png"}" alt="" loading="lazy"><span>${esc(g.name)}</span></button>`).join("") : "<small>하트를 눌러 최애를 담아 보세요</small>"}</div></section>
     </section>`
     : "";
   return `<section class="hero">
@@ -430,9 +479,10 @@ function filters() {
 }
 function starter() {
   return `<section class="starter"><h3>어떤 굿즈부터 기록할까요?</h3><p>종류를 고르면 바로 사진을 등록할 수 있어요.</p>
- <div class="starter-grid">${demoItems.map((g) => `<button class="starter-card" data-act="start-category" data-val="${g.category}"><div><img src="${g.photo}" alt=""><span>${I("plus", 16)}</span></div><b>${g.category}</b></button>`).join("")}</div></section>`;
+ <div class="starter-grid">${demoItems.map((g) => `<button class="starter-card" data-act="start-category" data-val="${g.category}"><div><img src="${g.photo || "/assets/bee.png"}" alt=""><span>${I("plus", 16)}</span></div><b>${g.category}</b></button>`).join("")}</div></section>`;
 }
 function tradeLabel(g) {
+  if (g.reserved) return "예약 중";
   return g.boardId
     ? g.drawn
       ? "당첨 완료"
@@ -475,7 +525,7 @@ function results() {
       (
         g,
       ) => `<article class="goods"><button class="item-main" data-act="detail" data-id="${g.id}">
- <img loading="lazy" src="${g.photo}" alt=""><span class="item-info"><span class="item-tags"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span>${g.placement ? `<span class="display-tag">${I("room", 12)} 전시 중</span>` : ""}${g.boardId || g.mode !== "keep" ? `<span class="badge cat2">${tradeLabel(g)}</span>` : ""}</span>
+ <img loading="lazy" src="${g.photo || "/assets/bee.png"}" alt=""><span class="item-info"><span class="item-tags"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span>${g.placement ? `<span class="display-tag">${I("room", 12)} 전시 중</span>` : ""}${g.reserved || g.boardId || g.mode !== "keep" ? `<span class="badge cat2">${tradeLabel(g)}</span>` : ""}</span>
  <strong>${esc(g.name)}</strong>${g.series ? `<small>${esc(g.series)}</small>` : ""}</span>
  <span class="item-numbers"><strong>${money(g.price)}원</strong><small>${dotted(g.date)}</small></span></button>
  ${ib("최애 " + (g.favorite ? "해제" : "추가"), "favorite", "heart", `data-id="${g.id}" aria-pressed="${g.favorite}"`)}</article>`,
@@ -800,7 +850,7 @@ function piece(g, rows, preview=false) {
   const p = g.kind ? anchored(g,rows,g.x,g.row) : snap(g,rows);
   const editing = !preview && s.draft;
   const tag = preview || (g.kind && !editing) ? "span" : "button";
-  const src = g.photo || "/api/photos/" + g.id + (g.cutout ? "?cutout" : "");
+  const src = g.photo || (g.cutout != null ? "/api/photos/" + g.id + (g.cutout ? "?cutout" : "") : "/assets/bee.png");
   const chosen = editing && s.selected === g.id;
   const hanging = g.category === "키링";
   const act = editing ? "select-art" : hanging && !preview ? "swing" : "detail";
@@ -840,7 +890,7 @@ function room() {
       : btn("방 꾸미기", "edit-room", "btn primary", "edit");
   const controls = s.draft ? tools() : "";
   const rows = visit ? u.shelfRows ?? 2 : currentRows();
-  return `<section class="display-wrap">${visit ? `<div class="neighbor-visit">${neighborIntro(u,items)}${u.bio?`<p>${esc(u.bio)}</p>`:""}</div>` : ""}<div class="display-bar">
+  return `<section class="display-wrap">${visit ? `<div class="neighbor-visit">${neighborIntro(u,items)}${!onDevice && !u.local && s.user?`<a class="btn small" href="#people/${u.id}">프로필 보기</a>`:""}${u.bio?`<p>${esc(u.bio)}</p>`:""}</div>` : ""}<div class="display-bar">
     <div class="room-meta"><strong>${esc(u.roomName)}</strong><span>${I(u.public ? "globe" : "lock", 14)} ${visit ? esc(u.name) : u.public ? "공개" : "비공개"} · 전시 ${shown.length}개</span></div>
     <div class="room-actions">${visit ? action : (s.draft ? btn("자동 정렬", "arrange", "btn small", "grid") : "") + action}</div>
     </div><div class="shelf-window"><div class="stage ${u.theme} ${s.draft ? "editing" : ""}" id="stage" ${stageSize(visit ? u.shelfRows : currentRows())}><div class="wall ${u.theme}"></div>${furnishings(u,rows,false)}${shown.map(g=>piece(g,rows)).join("")}${shown.length || s.draft || u.props?.length ? "" : visit ? '<span class="stage-empty">아직 전시한 굿즈가 없어요.</span>' : s.draft ? '<span class="stage-empty">아래에서 굿즈를 골라 주세요.</span>' : items.length ? btn("첫 굿즈 배치하기", "edit-room", "btn stage-empty", "plus") : btn("전시할 굿즈 등록", "add", "btn stage-empty", "plus")}</div>${s.draft ? "" : `<div class="zoom-controls" role="group" aria-label="선반 확대">
@@ -848,7 +898,7 @@ function room() {
     <button type="button" data-zoom="reset" aria-label="원래 크기">100%</button>
     <button type="button" data-zoom="in" aria-label="선반 확대">＋</button></div>`}</div>${controls}</section>
  <div class="section-head"><h2>${s.draft ? "배치할 굿즈" : "소장 굿즈"} <b>${items.length}</b></h2>${!visit && !s.draft ? btn("전시룸 설정", "custom-room", "btn small", "settings") : ""}${u.public && !u.local && !s.draft ? btn("링크 복사", "share", "btn small", "share", `data-id="${u.id}"`) : ""}</div>
- <div class="tray">${items.map((g) => `<button data-act="${s.draft ? "place" : "detail"}" data-id="${g.id}" class="tray-card"><img src="${g.photo}" alt=""><span><b>${esc(g.name)}</b><small>${s.draft ? (g.placement ? "전시 중" : "배치하기") : tradeLabel(g)}</small></span></button>`).join("")}</div>${items.length ? "" : empty("box", "아직 등록된 굿즈가 없어요", visit ? "컬렉터가 굿즈를 추가하면 여기에 표시돼요." : "컬렉션에 굿즈를 먼저 등록해 주세요.", visit ? "" : btn("굿즈 등록", "add") + (onDevice && !sampling() ? btn("샘플로 꾸미기", "switch-storage", "text-btn", "spark", 'data-val="room"') : ""))}`;
+ <div class="tray">${items.map((g) => `<button data-act="${s.draft ? "place" : "detail"}" data-id="${g.id}" class="tray-card"><img src="${g.photo || "/assets/bee.png"}" alt=""><span><b>${esc(g.name)}</b><small>${s.draft ? (g.placement ? "전시 중" : "배치하기") : tradeLabel(g)}</small></span></button>`).join("")}</div>${items.length ? "" : empty("box", "아직 등록된 굿즈가 없어요", visit ? "컬렉터가 굿즈를 추가하면 여기에 표시돼요." : "컬렉션에 굿즈를 먼저 등록해 주세요.", visit ? "" : btn("굿즈 등록", "add") + (onDevice && !sampling() ? btn("샘플로 꾸미기", "switch-storage", "text-btn", "spark", 'data-val="room"') : ""))}`;
 }
 const colors = [
   "var(--accent)",
@@ -1117,8 +1167,8 @@ function ledger() {
 }
 function connectPanel(page) {
   return `<div class="panel connection"><h3>온라인 컬렉션 열기</h3>
-    <p>USB로 연결한 PC의 굿즈 다이어리 서버에서 로그인하면 공개 전시룸과 구매·교환 신청을 이용할 수 있어요.</p>
-    <p>기기 보관함의 사진과 기록은 이 기기에만 저장됩니다. 온라인 계정의 컬렉션은 별도로 관리해요.</p>
+    <p>뭐아요 온라인 계정에 로그인하면 공개 전시룸과 구매·교환 신청을 이용할 수 있어요.</p>
+    <p>개인 보관함은 기본적으로 이 기기에 저장돼요. 로그인 후 기기 설정에서 직접 동기화할 수 있어요. 샘플은 제외됩니다.</p>
     <a class="btn green" href="${onlineHome}#${page}">서버 연결하기 ${I("arrow", 16)}</a></div>`;
 }
 function marketTabs() {
@@ -1169,6 +1219,7 @@ function explore() {
     : "";
   return (
     marketTabs() +
+    (!onDevice && s.user?`<div class="actions">${btn("컬렉터 찾기","network","btn small","user")}<a class="btn small" href="#requests/chats">채팅</a><a class="btn small" href="#requests/watch">찜한 거래</a></div>`:"")+
     ownCard +
     `<div class="community-filter"><strong>${demoSocial ? "이웃 둘러보기" : "공개 전시룸"} <span>${rooms.length}</span></strong>
  <button role="switch" aria-checked="${demoSocial}" data-act="demo-social">테스트 모드<i></i></button></div>
@@ -1196,7 +1247,7 @@ function requests() {
       .map((r) =>
         r.kind === "draw"
           ? drawRequest(r, received)
-          : `<article class="request panel"><div><span class="badge cat1">${r.kind === "sell" ? "구매" : "교환"} 신청</span> <span class="status">${statusNames[r.status]}</span></div>${sampling() && r.demoPhoto ? `<a class="sent-item" href="#visit/${r.owner}"><img src="${r.demoPhoto}" alt=""><div><h3>${esc(r.goodsName)}</h3><small>${esc(r.ownerName)} · ${dotted(r.created.slice(0,10))}</small></div>${I("right",18)}</a>` : `<h3>${esc(r.goodsName)}</h3><small>${received ? "보낸 사람 " + profileButton(r.sender,r.senderName) : "받는 사람 " + profileButton(r.owner,r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small>` }<p>${esc(r.message)}</p>${
+          : `<article class="request panel" id="activity-${r.id}">${r.tradeId?`<a class="btn small" href="#requests/deals/${r.tradeId}">거래 내역</a>`:""}<div><span class="badge cat1">${r.kind === "sell" ? "구매" : "교환"} 신청</span> <span class="status">${statusNames[r.status]}</span></div>${sampling() && r.demoPhoto ? `<a class="sent-item" href="#visit/${r.owner}"><img src="${r.demoPhoto}" alt=""><div><h3>${esc(r.goodsName)}</h3><small>${esc(r.ownerName)} · ${dotted(r.created.slice(0,10))}</small></div>${I("right",18)}</a>` : `<h3>${esc(r.goodsName)}</h3><small>${received ? "보낸 사람 " + profileButton(r.sender,r.senderName) : "받는 사람 " + profileButton(r.owner,r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small>` }<p>${esc(r.message)}</p>${
               r.status === "pending"
                 ? `<div class="actions">${(received
                     ? [
@@ -1234,12 +1285,13 @@ function requests() {
 function render() {
   chrome();
   const pages = {
+    people:network.html,admin:network.html,reports:network.html,
     home,
     room,
     visit: room,
     ledger,
     explore,
-    requests,
+    requests:()=>onDevice || !s.user ? requests() : center.html(requests,pendingCount()),
     settings,
     boards: boardPage,
     news: () => s.newsId ? social.article(s.newsId) : marketTabs()+social.html(),
@@ -1250,7 +1302,7 @@ function render() {
   decorate();
   $("#content").setAttribute("aria-busy", "false");
   $("#content").setAttribute("aria-label", label());
-  document.title = label() + " · 굿즈 다이어리";
+  document.title = label() + " · 뭐아요";
 }
 
 function authForm(register) {
@@ -1281,7 +1333,7 @@ async function syncCollector(message) {
 function profile() {
   const u=s.user;
   if(!u) return authForm(false);
-  const eligible=s.items.filter(g=>onDevice || g.visible);
+  const eligible=s.items.filter(g=>onDevice || g.visible || g.id===u.pickId);
   eligible.sort((a,b)=>Number(b.favorite)-Number(a.favorite));
   const selected=eligible.find(g=>g.id===u.pickId);
   modal("내 프로필",`<form id="profile-form">
@@ -1297,7 +1349,7 @@ function profile() {
       소장 굿즈 한 개당 ${perItem} XP, 전시 중인 굿즈 한 개당 ${perDisplay} XP를 더해요. 지금까지 가장 높았던 합계를 유지하고 ${perLevel} XP마다 레벨이 올라요.</details>
     <label>닉네임<input name="name" maxlength="24" required value="${esc(u.name)}"></label>
     <label>자기소개<textarea name="bio" maxlength="100" rows="2" placeholder="좋아하는 작품이나 수집 이야기를 들려주세요">${esc(u.bio||"")}</textarea></label>
-    <label>대표 최애<div class="pick-row"><img alt="" ${selected?'src="'+esc(selected.photo)+'"':"hidden"}>
+    <label>대표 최애<div class="pick-row"><img alt="" ${selected?'src="'+esc(selected.photo || "/assets/bee.png")+'"':"hidden"}>
     ${pick("대표 최애",[["","선택 안 함"],...eligible.map(g=>[g.id,g.name+(g.series?" · "+g.series:"")])],u.pickId,'name="pickId"')}</div></label>
     <p class="hint">${onDevice?"대표 최애는 최애 픽 맨 앞에 표시돼요. 기기 기록은 앱을 삭제하면 사라져요.":"전시룸을 공개하면 사진과 소개, 레벨, 대표 최애가 보여요. 공개 굿즈를 선택하면 최애 픽 맨 앞에 표시돼요."}</p>
     <p class="form-error" role="alert"></p><div class="actions">${onDevice?"":btn("로그아웃","logout","text-btn")}<button type="submit" class="btn primary wide">변경 저장</button></div></form>`);
@@ -1307,7 +1359,7 @@ function profile() {
     const item=eligible.find(g=>g.id===f.elements.pickId.value);
     const thumb=f.querySelector(".pick-row img");
     thumb.hidden=!item;
-    if(item) thumb.src=item.photo;
+    if(item) thumb.src=item.photo || "/assets/bee.png";
   };
   reset.onclick=()=>{img.src=defaultAvatar;f.avatarChange=null;reset.hidden=true};
   input.onchange=async()=>{
@@ -1439,7 +1491,7 @@ function goodsForm(g, category) {
   modal(
     (sampling() ? "샘플 · " : "") +
       (collecting ? "컬렉션 등록" : g ? "굿즈 수정" : "굿즈 등록"),
-    `<form id="goods-form" data-id="${collecting ? "" : g?.id || ""}" data-purchase="${collecting ? g.id : ""}">${collecting ? `<div class="entry-source"><span>${I("wallet", 16)} 구매 기록을 불러왔어요.</span>${btn("기록 수정", "edit-entry", "text-btn", "edit", `data-id="${g.id}"`)}</div>` : ""}<div class="photo-upload ${g?.photo ? "has-picture" : ""}"><div id="photo-preview">${g?.photo ? `<img src="${g.photo}" alt="등록된 사진">` : I("camera", 35)}</div><div><b>굿즈 사진</b><small class="photo-status" aria-live="polite">${g?.photo ? "선택한 사진만 저장돼요." : "사진을 넣으면 자동으로 배경을 지워요."}</small><div class="actions">${btn("사진 선택", "upload", "btn small")}${btn("촬영", "capture", "btn small", "camera")}</div>
+    `<form id="goods-form" data-id="${collecting ? "" : g?.id || ""}" data-purchase="${collecting ? g.id : ""}">${collecting ? `<div class="entry-source"><span>${I("wallet", 16)} 구매 기록을 불러왔어요.</span>${btn("기록 수정", "edit-entry", "text-btn", "edit", `data-id="${g.id}"`)}</div>` : ""}<div class="photo-upload ${g?.photo ? "has-picture" : ""}"><div id="photo-preview">${g?.photo ? `<img src="${g.photo || "/assets/bee.png"}" alt="등록된 사진">` : I("camera", 35)}</div><div><b>굿즈 사진</b><small class="photo-status" aria-live="polite">${g?.photo ? "선택한 사진만 저장돼요." : "사진을 넣으면 자동으로 배경을 지워요."}</small><div class="actions">${btn("사진 선택", "upload", "btn small")}${btn("촬영", "capture", "btn small", "camera")}</div>
  ${g?.photo ? btn("배경 지우기", "cut-existing", "text-btn", "spark") : ""}
  <div class="photo-modes" role="group" aria-label="저장할 사진" hidden>
  ${btn("배경 제거", "photo-mode", "chip", "", 'data-val="cutout"')}${btn("원본", "photo-mode", "chip", "", 'data-val="original"')}
@@ -1472,7 +1524,7 @@ function detail(id) {
   const own = s.user && !publicItem;
   modal(
     "굿즈 상세",
-    `<div class="detail-photo"><img src="${g.photo}" alt="${esc(g.name)}"></div><div class="detail-title"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span><h3>${esc(g.name)}</h3><p>${esc(g.series || "시리즈 미지정")}</p></div><dl class="detail-fields">${!publicItem ? `<dt>구매 가격</dt><dd>${money(g.price)}원</dd><dt>구매일</dt><dd>${dotted(g.date)}</dd>` : ""}${!onDevice && !publicItem ? `<dt>공개 설정</dt><dd>${g.visible ? (s.user?.public ? "공개" : "전시룸 비공개") : "비공개"}</dd>` : ""}${variable(g.category)?`<dt>전시 크기</dt><dd>${sizes[g.displaySize]||"중형"}</dd>`:""}<dt>상태</dt><dd>${tradeLabel(g)}${publicItem && s.visit.user.local && g.mode !== "keep" ? " · 체험용" : ""}</dd></dl>${publicItem && s.visit.user.local && g.caption ? `<p class="note">${esc(g.caption)}</p>`:""}${!publicItem && g.note ? `<h4>나만의 메모</h4><p class="note">${esc(g.note)}</p>` : ""}<div class="actions">${
+    `<div class="detail-photo"><img src="${g.photo || "/assets/bee.png"}" alt="${esc(g.name)}"></div><div class="detail-title"><span class="badge cat${categories.indexOf(g.category)}">${esc(g.category)}</span><h3>${esc(g.name)}</h3><p>${esc(g.series || "시리즈 미지정")}</p></div><dl class="detail-fields">${!publicItem ? `<dt>구매 가격</dt><dd>${money(g.price)}원</dd><dt>구매일</dt><dd>${dotted(g.date)}</dd>` : ""}${!onDevice && !publicItem ? `<dt>공개 설정</dt><dd>${g.visible ? (s.user?.public ? "공개" : "전시룸 비공개") : "비공개"}</dd>` : ""}${variable(g.category)?`<dt>전시 크기</dt><dd>${sizes[g.displaySize]||"중형"}</dd>`:""}<dt>상태</dt><dd>${tradeLabel(g)}${publicItem && s.visit.user.local && g.mode !== "keep" ? " · 체험용" : ""}</dd></dl>${publicItem && s.visit.user.local && g.caption ? `<p class="note">${esc(g.caption)}</p>`:""}${!publicItem && g.note ? `<h4>나만의 메모</h4><p class="note">${esc(g.note)}</p>` : ""}<div class="actions">${
       g.boardId
         ? `<a class="btn primary" href="#boards/${g.boardId}">뽑기판 보기</a>`
         : own
@@ -1538,6 +1590,15 @@ function selectArt(id) {
 }
 async function action(a, el) {
   const { id, val } = el.dataset;
+  if (a==="sync-personal" && onDevice && !sampling()) {
+    await (await import("./sync.js")).openSync(onlineHome);
+    return;
+  }
+  if (a==="network") return go("people");
+  if (a==="operations") return go("admin");
+  if (a==="my-activity") return go("people/"+s.user.id);
+  if (a.startsWith("people-")) return network.action(a.slice(7),el);
+  if (a.startsWith("activity-")) return center.action(a.slice(9),id);
   if (a.startsWith("hub-")) return social.action(a.slice(4),el);
   if (a.startsWith("board-")) return boardAction(a, el);
   if (navs.some((n) => n[0] === a)) {
@@ -1553,6 +1614,7 @@ async function action(a, el) {
       return;
     }
     case "visit-profile":
+      if (!onDevice && s.user && el.classList.contains("profile-visit") && !neighbors.some(n=>n.user.id===id)) return visitProfile(id,true);
       return visitProfile(id);
     case "visit-back":
       return history.back();
@@ -1991,6 +2053,8 @@ document.addEventListener("submit", async (e) => {
   const err = f.querySelector(".form-error");
   if (err) err.textContent = "";
   try {
+    if (f.id.startsWith("people-")) return await network.submit(f,b);
+    if (["delivery-form","alert-form","chat-form"].includes(f.id)) return await center.submit(f,b);
     if (f.matches("[data-hub-form]")) {
       await social.submit(f,b);
     } else if (f.id === "verification-form") {
@@ -2159,14 +2223,24 @@ setInterval(async () => {
   const seq = sequence;
   if (
     onDevice ||
-    checkingBoard ||
+    checkingBoard || $("#chat-form") ||
     document.hidden ||
     $("#dialog").open ||
-    !["boards", "requests"].includes(s.page)
+    (!s.user && s.page!=="boards")
   )
     return;
   checkingBoard = true;
   try {
+    if (s.user) {
+      const count=(await api("notifications?limit=1")).unread;
+      if (seq!==sequence || !s.user || $("#dialog").open) return;
+      if (s.unread!==count) {
+        s.unread=count;
+        if (s.page==="requests") { await center.load(); if (seq===sequence) render(); }
+        else chrome();
+      }
+    }
+    if (!["boards","requests"].includes(s.page)) return;
     const [boards, requests] = await Promise.all([
       s.page === "boards" ? api("boards") : s.boards,
       s.user ? api("requests") : s.requests,
@@ -2213,7 +2287,7 @@ function drawRequest(r, received) {
           ]
         : [["신청 취소", "cancelled"]]
       : [];
-  return `<article class="request panel"><div><span class="badge cat1">도전 뽑기</span> <span class="status">${r.status === "accepted" ? "뽑기 가능" : statusNames[r.status]}</span></div>
+  return `<article class="request panel" id="activity-${r.id}">${r.tradeId?`<a class="btn small" href="#requests/deals/${r.tradeId}">거래 내역</a>`:""}<div><span class="badge cat1">도전 뽑기</span> <span class="status">${r.status === "accepted" ? "뽑기 가능" : statusNames[r.status]}</span></div>
  <h3>${esc(r.goodsName)}</h3><small>${received ? profileButton(r.sender,r.senderName) : profileButton(r.owner,r.ownerName)} · ${dotted(r.created.slice(0, 10))}</small>
  ${r.topPrize?topPrize(r.topPrize):""}<p>${esc(r.message)}</p><div class="actions"><a class="btn small" href="#boards/${r.board}">뽑기판 보기</a>
  ${options.map(([name, status]) => ticketButton(name, status, r.board, r.id)).join("")}</div></article>`;
@@ -2375,7 +2449,7 @@ function newBoard() {
       .filter((r) => ["pending", "accepted"].includes(r.status))
       .map((r) => r.item),
   );
-  const pool = s.items.filter((g) => (sampling() || g.visible) && !g.boardId && !blocked.has(g.id));
+  const pool = s.items.filter((g) => (sampling() || g.visible) && !g.boardId && !g.reserved && g.photo && !blocked.has(g.id));
   modal(
     "도전 뽑기 만들기",
     `<form id="board-form">
@@ -2383,7 +2457,7 @@ function newBoard() {
  <label>1회 가격 (원)<input name="price" inputmode="numeric" type="number" min="0" max="99999999" required placeholder="예) 3500"></label>
  <div><b>경품 선택 <output>0개</output></b><p class="hint">2~60개 선택 · 굿즈 한 개당 한 장${sampling() ? "" : " · 공개 굿즈만 선택 가능"}</p></div>
  <p class="hint">선택한 순서대로 A~E상을 지정해요. 여섯 번째부터는 등급이 없어요.</p>
- <div class="prize-choices">${pool.map((g) => `<label><input type="checkbox" name="items" value="${g.id}"><img src="${g.photo}" alt=""><span>${esc(g.name)}</span></label>`).join("")}</div>
+ <div class="prize-choices">${pool.map((g) => `<label><input type="checkbox" name="items" value="${g.id}"><img src="${g.photo || "/assets/bee.png"}" alt=""><span>${esc(g.name)}</span></label>`).join("")}</div>
  <section class="rank-editor" hidden><b>경품 순서와 표시 이름</b>
  <p class="hint">A상이 대표 사진이에요. 표시 이름을 비워 두면 굿즈 이름이 그대로 보여요.</p><div class="rank-list"></div></section>
  ${pool.length < 2 ? '<p class="hint">선택 가능한 굿즈가 부족해요. 컬렉션에 굿즈를 먼저 등록해 주세요.</p>' : ""}

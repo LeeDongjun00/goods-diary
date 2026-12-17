@@ -1,3 +1,9 @@
+import { isIP } from "node:net";
+import { alertsApi } from "./alerts-api.mjs";
+import { peopleApi } from "./people-api.mjs";
+import { exchangeApi } from "./exchange-api.mjs";
+import { tradeApi } from "./trade-api.mjs";
+import { createSyncApi } from "./sync-api.mjs";
 import { canUseShelf, score, levelFor } from "./public/progress.js";
 import http from "node:http";
 import { socialApi } from "./social-api.mjs";
@@ -24,6 +30,22 @@ import {
 
 import { verification, required } from "./verification.mjs";
 import { categoryName } from "./public/categories.js";
+
+const production = process.env.NODE_ENV === "production";
+const proxy = process.env.GOODS_TRUSTED_PROXY || "127.0.0.1";
+const origin = URL.parse(process.env.GOODS_PUBLIC_ORIGIN);
+if (production && (!isIP(proxy) || origin?.protocol !== "https:" || origin.href !== origin.origin + "/"))
+  throw new Error("GOODS_PUBLIC_ORIGIN (HTTPS) 및 GOODS_TRUSTED_PROXY (단일 IP)를 확인하세요.");
+function clientAddress(req) {
+  const address = req.socket.remoteAddress;
+  if (!production) return address;
+  const client = req.headers["x-forwarded-for"];
+  if (address !== proxy || req.headers.host !== origin.host ||
+      req.headers["x-forwarded-proto"] !== "https" || !isIP(client) ||
+      (req.headers.origin && req.headers.origin !== origin.origin))
+    fail(403,"허용된 HTTPS 주소로 접속해 주세요.");
+  return isIP(client) === 6 ? new URL("http://[" + client + "]").hostname : client;
+}
 
 const hashPassword = promisify(scrypt);
 const root = fileURLToPath(new URL("./public/", import.meta.url));
@@ -104,7 +126,7 @@ const safeUser = (u) => ({
   public: !!u.public,
 });
 const privateUser = (u) => ({
-  ...safeUser(u),
+  ...safeUser(u), admin:safety.admin(u),
   xp: u.xp, pickId: u.pickId,
   email: u.email,
   emailVerified: !!u.email_verified,
@@ -147,7 +169,8 @@ function items(owner, personal) {
       ...(g.boardId
         ? { boardId: g.boardId, drawn: !!g.drawn, mode: "keep" }
         : {}),
-      photo: "/api/photos/" + id + (g.cutout ? "?cutout" : ""),
+      reserved: !!trades.reserved(id),
+      photo: g.cutout === null ? null : "/api/photos/" + id + (g.cutout ? "?cutout" : ""),
       favorite: personal && !!g.favorite,
       placement: JSON.parse(g.placement),
     };
@@ -169,7 +192,7 @@ const cookie = (v, age) =>
   v +
   "; HttpOnly; SameSite=Lax; Path=/; Max-Age=" +
   age +
-  (process.env.COOKIE_SECURE === "1" ? "; Secure" : "");
+  (production || process.env.COOKIE_SECURE === "1" ? "; Secure" : "");
 function session(req, res, user) {
   const raw = randomBytes(32).toString("hex");
   run(
@@ -264,23 +287,33 @@ const boardAccess = `(b.owner=? OR (u.public=1 AND NOT EXISTS (
 )))`;
 function visibleBoards(user) {
   const rows = all(
-    `SELECT b.details,u.name FROM boards b JOIN users u ON u.id=b.owner
+    `SELECT b.details,b.owner,u.name FROM boards b JOIN users u ON u.id=b.owner
     WHERE ${boardAccess} ORDER BY b.rowid DESC`,
     user?.id || "",
   );
-  return rows.map((row) =>
-    viewBoard(
-      JSON.parse(row.details),
+  return rows.filter(row=>!safety.denied(user?.id,row.owner)).map((row) => {
+    const board=JSON.parse(row.details);
+    const result=viewBoard(
+      board,
       user,
       row.name,
       (id) => "/api/photos/" + id,
-    ),
-  );
+    );
+    result.tickets=result.tickets.filter(t=>!safety.denied(user?.id,t.sender));
+    return result;
+  });
 }
 function locked(id) {
-  return one("SELECT drawn FROM board_goods WHERE item=?", id);
+  return one("SELECT drawn FROM board_goods WHERE item=?", id) || trades.reserved(id);
 }
-const social = socialApi({ db, transaction, current, privateUser, body, fail });
+const alerts = alertsApi({db,one,run,fail,body,digest,token,current});
+const safety=peopleApi({db,one,all,run,fail,str,current,body,transaction,privateUser,safeUser});
+const trades = tradeApi({safety,db,one,all,run,transaction,fail,choice,str,recordScore,boardAccess,current,privateUser});
+const exchange=exchangeApi({db,one,all,run,body,current,fail,str,choice,photo,trades,safety});
+Object.assign(safety,{exchange,trades});
+const social = socialApi({ safety,exchange,db, current, body, fail, trades });
+const sync = createSyncApi({db,one,all,run,fail,str,choice,recordScore,custom,validatedDate,
+  current,body,photo,placement,transaction,locked,closeProposals:trades.closeProposals});
 async function api(req, res, url) {
   const p = url.pathname,
     m = req.method,
@@ -295,10 +328,17 @@ async function api(req, res, url) {
     if (origin.host !== req.headers.host)
       fail(403, "요청 주소를 확인해 주세요.");
   }
+  if (m!=="GET" && safety.maintenance() && !safety.admin(u) &&
+      !["/api/login","/api/logout","/api/verification/send","/api/verification/confirm"].includes(p))
+    fail(503,"현재 서비스 점검 중이에요. 잠시 뒤 다시 시도해 주세요.");
+  if (/^\/api\/(people|reports|admin)(\/|$)/.test(p)) return safety.handle(req,url);
+  if (/^\/api\/(deals|chats)(\/|$)/.test(p)) return exchange.handle(req,res,url);
+  if (p === "/api/alerts") return alerts(req,m);
+  if (p === "/api/sync" && m === "POST") return sync(req,res);
   if (p === "/api/social" || p.startsWith("/api/social/")) return social(req, res, p);
   if (p === "/api/me" && m === "GET") return { user: u ? privateUser(u) : null };
   if (["/api/register", "/api/login"].includes(p) && m === "POST") {
-    limit(req.socket.remoteAddress);
+    limit(req.clientAddress);
     const b = await body(req),
       email = str(b.email, 254, true).toLowerCase();
     if (
@@ -334,6 +374,7 @@ async function api(req, res, url) {
     const candidate = await hashPassword(b.password, salt, 64);
     if (!found || !timingSafeEqual(candidate, Buffer.from(hash, "hex")))
       fail(401, "이메일 또는 비밀번호를 확인해 주세요.");
+    if (safety.suspended(found.id)) fail(403,"이용 정지된 계정이에요.");
     return session(req, res, found);
   }
   if (p === "/api/logout" && m === "POST") {
@@ -348,30 +389,30 @@ async function api(req, res, url) {
             FILTER (WHERE g.placement IS NOT NULL) AS pieces
         FROM users u LEFT JOIN goods g ON g.owner=u.id AND g.visible=1
         WHERE u.public=1 GROUP BY u.id ORDER BY u.rowid DESC`,
-    ).map((r) => ({
+    ).filter(r=>!safety.denied(u?.id,r.id)).map((r) => ({
       ...safeUser(r),
       count: r.count,
       pieces: JSON.parse(r.pieces),
     }));
   if (p.startsWith("/api/rooms/") && m === "GET") {
     const r = one("SELECT * FROM users WHERE id=? AND public=1", p.slice(11));
-    if (!r) fail(404, "공개된 방을 찾을 수 없습니다.");
+    if (!r || safety.denied(u?.id,r.id)) fail(404, "공개된 방을 찾을 수 없습니다.");
     return { user: safeUser(r), items: items(r.id, false) };
   }
   if (p.startsWith("/api/avatars/") && m === "GET") {
     const row = one("SELECT a.photo FROM avatars a JOIN users u ON u.id=a.owner WHERE a.owner=? AND (u.public=1 OR u.id=?)",p.slice(13),u?.id || "");
-    if (!row) fail(404,"프로필 사진을 찾을 수 없어요.");
+    if (!row || safety.denied(u?.id,p.slice(13))) fail(404,"프로필 사진을 찾을 수 없어요.");
     res.writeHead(200, {"Content-Type":"image/jpeg"});
     res.end(Buffer.from(row.photo));
     return;
   }
   if (p.startsWith("/api/photos/") && m === "GET") {
     const g = one(
-      "SELECT photo FROM goods JOIN users ON goods.owner=users.id WHERE goods.id=? AND ((users.public=1 AND goods.visible=1) OR users.id=?)",
+      "SELECT photo,owner FROM goods JOIN users ON goods.owner=users.id WHERE goods.id=? AND ((users.public=1 AND goods.visible=1) OR users.id=?)",
       p.slice(12),
       u?.id || "",
     );
-    if (!g) fail(404, "사진을 찾을 수 없습니다.");
+    if (!g?.photo || safety.denied(u?.id,g.owner)) fail(404, "사진을 찾을 수 없습니다.");
     const bytes = Buffer.from(g.photo);
     res.writeHead(200, {
       "Content-Type": isWebp(bytes) ? "image/webp" : "image/jpeg",
@@ -386,13 +427,22 @@ async function api(req, res, url) {
       GROUP BY g.series ORDER BY COUNT(DISTINCT g.owner) DESC, COUNT(*) DESC,
       g.series LIMIT 100`).map((r) => r.series);
   if (!u) fail(401, "로그인이 필요합니다.");
+  if (p === "/api/notifications" && m === "GET") return trades.inbox(u.id,url.searchParams);
+  const notificationId = p.match(/^\/api\/notifications\/(all|\d+)$/)?.[1];
+  if (notificationId && m === "PATCH") return trades.read(u.id,notificationId);
+  if (p === "/api/trades" && m === "GET") return trades.list(u.id);
+  const tradeId = p.match(/^\/api\/trades\/([\w-]+)$/)?.[1];
+  if (tradeId && m === "PATCH") {
+    const data = await body(req);
+    return trades.mutate(req,data,user => trades.change(user.id,tradeId,data));
+  }
   if (p === "/api/verification/send" && m === "POST") {
-    limit(req.socket.remoteAddress);
+    limit(req.clientAddress);
     await body(req);
     return emailChecks.send(u);
   }
   if (p === "/api/verification/confirm" && m === "POST") {
-    limit(req.socket.remoteAddress);
+    limit(req.clientAddress);
     emailChecks.confirm(u, (await body(req)).code);
     return privateUser(one("SELECT * FROM users WHERE id=?", u.id));
   }
@@ -425,36 +475,39 @@ async function api(req, res, url) {
     fail(403, "설정에서 이메일을 먼저 확인해 주세요.");
   if (p === "/api/boards" && m === "POST") {
     const b = await body(req);
-    let board;
-    transaction(() => {
+    return trades.mutate(req,b,(u) => {
       if (!one("SELECT 1 FROM users WHERE id=? AND public=1", u.id))
         fail(403, "전시룸을 공개한 뒤 뽑기를 열어 주세요.");
       const available = all(
         `SELECT id,name FROM goods g WHERE owner=? AND g.visible=1
         AND NOT EXISTS (SELECT 1 FROM board_goods WHERE item=g.id)
-        AND NOT EXISTS (SELECT 1 FROM requests WHERE item=g.id AND status IN ('pending','accepted'))`,
+        AND NOT EXISTS (SELECT 1 FROM trades WHERE item=g.id AND status IN ('reserved','sent','missing'))
+        AND NOT EXISTS (SELECT 1 FROM requests r LEFT JOIN trades t ON t.proposal=r.id
+                        WHERE r.item=g.id AND r.status IN ('pending','accepted') AND t.id IS NULL)`,
         u.id,
       );
-      board = createBoard(u, b, available);
+      const board = createBoard(u, b, available);
       run(
         "INSERT INTO boards VALUES(?,?,?)",
         board.id,
         u.id,
         JSON.stringify(board),
       );
-      for (const prize of board.prizes)
+      for (const prize of board.prizes) {
+        trades.closeProposals(prize.id);
         run(
           "INSERT INTO board_goods(item,board) VALUES(?,?)",
           prize.id,
           board.id,
         );
+      }
+      return { id: board.id };
     });
-    return { id: board.id };
   }
   const boardId = p.match(/^\/api\/boards\/([\w-]+)$/)?.[1];
   if (boardId && m === "PATCH") {
     const b = await body(req);
-    transaction(() => {
+    return trades.mutate(req,b,(u) => {
       const row = one(
         `SELECT b.details FROM boards b JOIN users u ON u.id=b.owner
         WHERE b.id=? AND ${boardAccess}`,
@@ -463,7 +516,10 @@ async function api(req, res, url) {
       );
       if (!row) fail(404, "공개된 뽑기판을 찾을 수 없어요.");
       const board = JSON.parse(row.details);
+      const peer=board.tickets.find(t=>t.id===b.ticket)?.sender;
+      if (safety.denied(u.id,board.owner)||safety.denied(u.id,peer)) fail(403,"접근할 수 없는 뽑기예요.");
       updateBoard(board, u, b, randomInt);
+      trades.boardEvents(board,JSON.parse(row.details),u);
       if (b.action === "draw") {
         const prize = board.prizes.find((p) => p.slot === b.slot);
         run("UPDATE board_goods SET drawn=1 WHERE item=?", prize.id);
@@ -476,8 +532,8 @@ async function api(req, res, url) {
         JSON.stringify(board),
         boardId,
       );
+      return { id: boardId };
     });
-    return { id: boardId };
   }
   if (p === "/api/goods" && m === "GET") return items(u.id, true);
   if (p === "/api/ledger" && m === "GET") {
@@ -548,7 +604,7 @@ async function api(req, res, url) {
     const theme = b.theme === undefined ? user.theme : b.theme;
     if (!canUseShelf(theme,user.xp)) fail(400,"아직 사용할 수 없는 선반이에요.");
     const pickId = b.pickId === undefined ? user.pickId : str(b.pickId,80);
-    if (pickId && !one("SELECT id FROM goods WHERE id=? AND owner=? AND visible=1",pickId,user.id))
+    if (pickId !== user.pickId && pickId && !one("SELECT id FROM goods WHERE id=? AND owner=? AND visible=1",pickId,user.id))
       fail(400,"내 공개 굿즈에서 대표 최애를 선택해 주세요.");
     transaction(() => {
       if (pickId) run("UPDATE goods SET favorite=1 WHERE owner=? AND id=?",user.id,pickId);
@@ -566,8 +622,8 @@ async function api(req, res, url) {
         b.name === undefined ? user.name : nickname(b.name,user),
         b.roomName === undefined ? user.roomName : str(b.roomName,44,true),
         +isPublic, theme, b.bio === undefined ? user.bio : str(b.bio,100),pickId,key,user.id);
-      if (!isPublic)
-        run("UPDATE requests SET status='declined' WHERE status='pending' AND item IN (SELECT id FROM goods WHERE owner=?)",user.id);
+      if (!isPublic && user.public)
+        for (const g of all("SELECT id FROM goods WHERE owner=? AND visible=1",user.id)) trades.closeProposals(g.id);
     });
     return privateUser(one("SELECT * FROM users WHERE id=?", u.id));
   }
@@ -610,12 +666,15 @@ async function api(req, res, url) {
     (id && ["PUT", "DELETE", "PATCH"].includes(m))
   ) {
     const b = m === "DELETE" ? null : await body(req);
-    const previous = id && one("SELECT visible,displaySize FROM goods WHERE id=? AND owner=?", id, u.id);
+    const previous = id && one("SELECT visible,displaySize,mode FROM goods WHERE id=? AND owner=?", id, u.id);
     if (id && !previous)
       fail(404, "굿즈를 찾을 수 없습니다.");
     if (m === "DELETE") {
-      if (locked(id)) fail(409, "뽑기 경품으로 등록된 굿즈예요.");
-      run("DELETE FROM goods WHERE id=?", id);
+      transaction(() => {
+        if (locked(id)) fail(409, "거래나 뽑기에 등록된 굿즈예요.");
+        trades.closeProposals(id);
+        run("DELETE FROM goods WHERE id=?", id);
+      });
       return {};
     }
     if (m === "PATCH") {
@@ -624,7 +683,6 @@ async function api(req, res, url) {
       run("UPDATE goods SET favorite=? WHERE id=?", +b.favorite, id);
       return {};
     }
-    if (id && locked(id)) fail(409, "뽑기 경품은 수정할 수 없어요.");
     const date = validatedDate(b);
     const visible = b.visible ?? !!previous?.visible;
     if ("visible" in b && typeof b.visible !== "boolean")
@@ -643,14 +701,16 @@ async function api(req, res, url) {
     const purchaseId = !id && b.purchaseId ? str(b.purchaseId, 36, true) : null;
     const key = id || purchaseId || randomUUID();
     if (id) {
-      run(
-        "UPDATE goods SET visible=?,displaySize=?,name=?,category=?,series=?,price=?,date=?,mode=?,note=?,photo=COALESCE(?,photo) WHERE id=?",
-        ...vals,
-        b.photo ? photo(b.photo) : null,
-        id,
-      );
-      if (!visible)
-        run("UPDATE requests SET status='declined' WHERE item=? AND status='pending'", id);
+      transaction(() => {
+        if (locked(id)) fail(409,"거래나 뽑기 중에는 수정할 수 없어요.");
+        run(
+          "UPDATE goods SET visible=?,displaySize=?,name=?,category=?,series=?,price=?,date=?,mode=?,note=?,photo=COALESCE(?,photo) WHERE id=?",
+          ...vals,
+          b.photo ? photo(b.photo) : null,
+          id,
+        );
+        if (!visible || previous.mode !== b.mode) trades.closeProposals(id);
+      });
     } else
       transaction(() => {
         if (
@@ -675,58 +735,17 @@ async function api(req, res, url) {
   }
   if (p === "/api/requests" && m === "GET")
     return all(
-      `SELECT r.*,g.name AS goodsName,g.owner,u.name AS senderName,o.name AS ownerName FROM requests r JOIN goods g ON r.item=g.id JOIN users u ON r.sender=u.id JOIN users o ON g.owner=o.id WHERE g.owner=? OR (r.sender=? AND g.visible=1 AND o.public=1) ORDER BY r.rowid DESC`,
+      `SELECT r.*,t.id AS tradeId,g.name AS goodsName,g.owner,u.name AS senderName,o.name AS ownerName FROM requests r LEFT JOIN trades t ON t.proposal=r.id JOIN goods g ON r.item=g.id JOIN users u ON r.sender=u.id JOIN users o ON g.owner=o.id WHERE g.owner=? OR (r.sender=? AND g.visible=1 AND o.public=1) ORDER BY r.rowid DESC`,
       u.id,
       u.id,
     )
+      .filter(r=>!safety.denied(u.id,r.owner===u.id?r.sender:r.owner))
       .concat(visibleBoards(u).flatMap(ticketRequests))
       .sort((a, b) => b.created.localeCompare(a.created));
-  if (p === "/api/requests" && m === "POST") {
-    const b = await body(req),
-      kind = choice(b.kind, ["sell", "trade"]);
-    const g = one(
-      "SELECT g.* FROM goods g JOIN users u ON g.owner=u.id WHERE g.id=? AND u.public=1 AND g.visible=1",
-      str(b.item, 80, true),
-    );
-    if (
-      !g ||
-      locked(g.id) ||
-      g.owner === u.id ||
-      ![kind, "both"].includes(g.mode)
-    )
-      fail(409, "현재 신청할 수 없는 굿즈입니다.");
-    if (
-      one(
-        "SELECT id FROM requests WHERE item=? AND sender=? AND kind=? AND status='pending'",
-        g.id,
-        u.id,
-        kind,
-      )
-    )
-      fail(409, "이미 보낸 신청이 있습니다.");
-    run(
-      "INSERT INTO requests(id,item,sender,kind,message,created) VALUES(?,?,?,?,?,?)",
-      randomUUID(),
-      g.id,
-      u.id,
-      kind,
-      str(b.message, 600, true),
-      new Date().toISOString(),
-    );
-    return {};
-  }
-  if (p.startsWith("/api/requests/") && m === "PATCH") {
-    const b = await body(req),
-      state = choice(b.status, ["accepted", "declined", "cancelled"]);
-    const r = one(
-      "SELECT r.*,g.owner FROM requests r JOIN goods g ON r.item=g.id WHERE r.id=?",
-      p.slice(14),
-    );
-    if (!r || u.id !== (state === "cancelled" ? r.sender : r.owner))
-      fail(404, "신청을 찾을 수 없습니다.");
-    if (r.status !== "pending") fail(409, "이미 처리한 신청입니다.");
-    run("UPDATE requests SET status=? WHERE id=?", state, r.id);
-    return {};
+  const requestId = p.match(/^\/api\/requests\/([\w-]+)$/)?.[1];
+  if ((p === "/api/requests" && m === "POST") || (requestId && m === "PATCH")) {
+    const data = await body(req);
+    return trades.mutate(req,data,user => trades.request(user,data,requestId));
   }
   fail(404, "요청을 찾을 수 없습니다.");
 }
@@ -753,6 +772,7 @@ const server = http.createServer(async (req, res) => {
       : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   );
   try {
+    req.clientAddress = clientAddress(req);
     const url = new URL(req.url, "http://localhost");
     if (url.pathname.startsWith("/api/")) {
       res.setHeader("Cache-Control", "private, no-store");
@@ -789,7 +809,7 @@ const server = http.createServer(async (req, res) => {
         .on("error", () => res.destroy())
         .pipe(res);
   } catch (e) {
-    if (!e.status) console.error(e);
+    if (!e.status) { safety.errors=(safety.errors||0)+1; console.error(e.name); }
     res.writeHead(e.status || 500, {
       "Content-Type": "application/json; charset=utf-8",
     });
@@ -803,5 +823,5 @@ const server = http.createServer(async (req, res) => {
 server.listen(
   Number(process.env.PORT || 3000),
   process.env.HOST || "127.0.0.1",
-  () => console.log("Goods Diary listening on " + server.address().port),
+  () => console.log("Moayo listening on " + server.address().port),
 );

@@ -182,10 +182,12 @@ async function openStorage() {
 
 const database = openStorage().finally(() => { demo = undefined; });
 
-async function transaction(name, mode, fn) {
+async function transaction(name, mode, fn, synchronizing = false) {
   const db = await database;
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(name, mode);
+    const tracked = !sample && mode === "readwrite" && !synchronizing;
+    const tx = db.transaction(tracked ? [...new Set([].concat(name,"settings"))] : name, mode);
+    if (tracked) tx.objectStore("settings").put(crypto.randomUUID(),"localRevision");
     const store = tx.objectStore(Array.isArray(name) ? name[0] : name);
     let value, failure;
     tx.oncomplete = () => resolve(value);
@@ -567,4 +569,61 @@ export async function deviceApi(path, method, data) {
     });
   }
   throw new Error("서버 연결이 필요한 기능입니다.");
+}
+
+export async function personalStorage(change) {
+  if (sample || localStorage.getItem("goods-sample")==="on" || (await database).name!=="my-goods-device")
+    throw Error("개인 보관함에서만 동기화할 수 있어요.");
+  return transaction(["settings","goods","entries"],change?"readwrite":"readonly",(settings,finish,tx,fail)=>{
+    const goods = tx.objectStore("goods"), entries = tx.objectStore("entries");
+    if (!change) {
+      const requests = {
+        goods:goods.getAll(),entries:entries.getAll(),profile:settings.get("profile"),
+        props:settings.get("props"),decor:settings.get("decor"),shelfRows:settings.get("shelfRows"),
+        categories:settings.get("categories"),xp:settings.get("xp"),sync:settings.get("personalSync"),
+        revision:settings.get("localRevision")
+      };
+      requests.revision.onsuccess = () => finish(Object.fromEntries(
+        Object.entries(requests).map(([key,req])=>[key,req.result])));
+      return;
+    }
+    const check = settings.get("localRevision");
+    check.onsuccess = () => {
+      if (check.result!==change.revision) return fail(Error("기기 기록이 바뀌었어요. 다시 비교해 주세요."));
+      const revision = crypto.randomUUID();
+      settings.put(revision,"localRevision");
+      settings.put(change.sync,"personalSync");
+      if (change.categories) settings.put(change.categories,"categories");
+      if (change.pull) {
+        const {id,value,created}=change.pull;
+        goods.delete(id);
+        entries.delete(id);
+        if (value) {
+          if (value.kind==="goods") {
+            const {kind,...fields}=value;
+            goods.put({...fields,mode:"keep",visible:false,id,created});
+          } else entries.put({...value,id,created});
+        }
+        if (!value?.favorite) {
+          const profile=settings.get("profile");
+          profile.onsuccess=()=>{
+            if (profile.result?.pickId===id) settings.put({...profile.result,pickId:""},"profile");
+          };
+        }
+      }
+      if (change.room) {
+        const {theme,pickId,shelfRows,decor,props}=change.room;
+        const profile=settings.get("profile");
+        profile.onsuccess=()=>settings.put({...initialProfile,...profile.result,pickId,theme},"profile");
+        settings.put(shelfRows,"shelfRows");
+        settings.put(decor,"decor");
+        settings.put(props,"props");
+      }
+      if (change.xp!==undefined) {
+        const previous=settings.get("xp");
+        previous.onsuccess=()=>settings.put(Math.max(previous.result??0,change.xp),"xp");
+      }
+      finish(revision);
+    };
+  },true);
 }
